@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>色彩对照</title>
+<style>
+:root{--ink:#e4e8e4;--muted:#93a6a4;--line:#293735;--a:#fec487;--b:#68dace;--canvas:#0e1718;--panel:#182424}
+*{box-sizing:border-box}
+body{background:var(--canvas);color:var(--ink);font:14px/1.5 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{max-width:2024px;margin:auto;padding:22px clamp(14px,2.4vw,48px)}
+h1{margin:0;font:500 clamp(20px,1.75vw,30px)/1.4 "Noto Serif CJK SC","Songti SC",serif;letter-spacing:.09em}
+header,.tools,.pair figcaption,.setting,.legend{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header,.tools,.pair figcaption{justify-content:space-between}
+.tools{margin-top:14px;gap:10px 20px}
+header{margin-bottom:16px}
+.setting{gap:8px}
+small,footer,.muted{color:var(--muted);font-size:13px}
+select,button,input{font:inherit;color:var(--ink);accent-color:var(--b)}
+select,button{background:var(--panel);border:1px solid var(--line);padding:5px 10px;border-radius:5px;cursor:pointer}
+select{max-width:100%}
+input[type=range]{width:110px}
+input[type=checkbox]{width:16px;height:16px}
+input[type=range],input[type=checkbox]{margin:0;cursor:pointer}
+button:hover,select:hover{border-color:var(--muted)}
+legend{padding:0}
+.percent{width:40px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+figure{margin:0;min-width:0}
+figcaption{margin:0 0 8px}
+.field{position:relative;line-height:0;overflow:hidden}
+.field canvas{width:100%;height:auto;display:block}
+.field svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.field svg path,.field svg circle{vector-effect:non-scaling-stroke}
+.field svg .rail{fill:none;stroke:#122322;stroke-opacity:.5;stroke-width:3.1}
+.field svg .wire{stroke:#fff;fill:none;stroke-width:1.1;stroke-opacity:.93}
+.field svg circle{fill:#fff;stroke:#102322;stroke-width:1.6;cursor:grab}
+.field svg .mark{fill:none;stroke:#fff;stroke-width:1.4;pointer-events:none}
+.a,.b{display:inline-flex;gap:9px;align-items:center}
+.a:before,.b:before{content:"";width:23px;height:0;border-top:2.5px solid var(--a)}
+.b:before{border-color:var(--b);border-top-style:dashed}
+#graph{margin-top:16px}
+.channels{display:grid;gap:8px}
+.channel{position:relative;min-width:0}
+.channel svg{width:100%;display:block;touch-action:pan-y;cursor:crosshair}
+.delta{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:14px}
+#bar{width:100%;margin:4px 0}
+#pos{min-width:47px}
+#samples{color:var(--muted);font-size:13px}
+#ruler{border-top:1px solid var(--line);padding-top:11px}
+footer{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.footline{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+#wait{color:var(--muted)}
+#wait:empty{display:none}
+[hidden]{display:none!important}
+body.clean main{padding:0;max-width:none}
+body.clean .tools,body.clean header,body.clean footer,body.clean #graph,body.clean #wait,body.clean figcaption,body.clean .field svg{display:none}
+body.clean .pair{gap:4px}
+@media(max-width:790px){
+main{padding-top:14px}
+h1{font-size:21px}
+.pair{grid-template-columns:1fr;gap:10px}
+input[type=range]{width:82px}
+header{gap:10px}
+footer,small,.muted{font-size:12px}
+select,button{padding:7px 8px}
+.toolLabels{width:100%}
+}
+@media(pointer:coarse){select,button{min-height:44px}.setting{min-height:40px}}
+</style>
+<main id="field-compare">
+<header>
+<h1 id="title"></h1>
+<div class="setting">
+<label for="width">方格</label>
+<select id="width" aria-label="马赛克格长">
+<option>8</option><option>12</option><option>20</option><option selected>30</option><option>40</option><option>60</option><option>80</option><option>120</option>
+</select><span class="muted">px</span>
+</div>
+<div class="setting">
+<label for="strength">覆盖</label>
+<input id="strength" type="range" min="0" max="100" value="94" step="1">
+<output for="strength" id="value" class="percent">94%</output>
+</div>
+<label class="setting"><input id="line" type="checkbox" checked>显示取样线</label>
+</header>
+<div id="wait" aria-live="polite">正在测量线性光…</div>
+<div class="pair">
+<figure>
+<figcaption><span class="a" id="name0"></span><small id="point0"></small></figcaption>
+<div class="field"><canvas id="c0" aria-label="参考帧平均色块"></canvas><svg id="t0" role="img" aria-label="参考帧的同步取样轨迹"></svg></div>
+</figure>
+<figure>
+<figcaption><span class="b" id="name1"></span><small id="point1"></small></figcaption>
+<div class="field"><canvas id="c1" aria-label="三维渲染帧平均色块"></canvas><svg id="t1" role="img" aria-label="渲染帧的同步取样轨迹"></svg></div>
+</figure>
+</div>
+<div class="tools">
+<div class="setting">
+<label for="path">沿线取样</label>
+<select id="path">
+<option value="0">亮叶 → 主枝</option>
+<option value="1">下垂叶群</option>
+<option value="2">池面亮带</option>
+<option value="3">树影横切</option>
+<option value="4">叶尖 → 倒影</option>
+<option value="5">左侧水光</option>
+<option value="6">右侧水光</option>
+<option value="7" hidden>自选直线</option>
+</select>
+</div>
+<div class="setting"><label for="span">取样宽度</label>
+<select id="span"><option>16</option><option>32</option><option selected>64</option><option>96</option><option>144</option></select><span class="muted">px</span></div>
+<span class="muted">在任一画面上拖出新线，或拖动两端</span>
+<button id="reset" type="button">恢复</button>
+</div>
+<div id="graph">
+<div id="ruler" class="delta">
+<label for="bar" class="setting">沿线位置 <output id="pos">50%</output></label>
+<input type="range" id="bar" min="0" max="160" value="80">
+</div>
+<div class="channels" id="channels"></div>
+</div>
+<footer>
+<div class="footline"><span id="measure"></span>
+<span id="samples"></span></div>
+<div id="extra"></div>
+</footer>
+</main>
+<script>
+"use strict";
+const payload=/*PLATES*/null;
+const $=id=>document.getElementById(id),[W,H]=payload.size;
+const colors=[getComputedStyle(document.documentElement).getPropertyValue("--a"),getComputedStyle(document.documentElement).getPropertyValue("--b")];
+$("title").textContent=document.title=payload.title;
+$("name0").textContent="A　"+payload.names[0];
+$("name1").textContent="B　"+payload.names[1];
+$("measure").textContent=W+" × "+H+"　·　方格在线性 sRGB 中平均，覆盖只影响预览。曲线从原帧独立取样。";
+$("extra").textContent=payload.hdr?"HDR 亮度来自两张 BT.2020 浮点母版。A 由 SDR 估算，B 来自三维渲染。":"SDR 对照　·　OKLab 明度 L × 100，相对彩度 C/L × 100，色相 h 用角度表示。";
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const N=160;
+const tolin=Float64Array.from({length:256},(_,i)=>{const v=i/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4});
+const tosrgb=Uint8Array.from({length:65536},(_,i)=>{const v=i/65535;return Math.round(255*(v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055))});
+function rgb(v){return tosrgb[clamp(Math.round(65535*v),0,65535)]}
+function color(v){return "rgb("+rgb(v[0])+","+rgb(v[1])+","+rgb(v[2])+")"}
+function lab(v){
+ const [r,g,b]=v;
+ const l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b);
+ const m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b);
+ const s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);
+ const L=.2104542553*l+.793617785*m-.0040720468*s;
+ const a=1.9779984951*l-2.428592205*m+.4505937099*s;
+ const y=.0259040371*l+.7827717662*m-.808675766*s;
+ const c=Math.hypot(a,y);
+ return [L*100,L>1e-6?100*c/L:0,c>.002?(Math.atan2(y,a)*180/Math.PI+360)%360:NaN,v[3]];
+}
+function areaTable(w,h,read){
+ const s=w+1,t=new Float64Array(s*(h+1));
+ for(let j=0,k=0;j<h;j++){
+  let z=0;
+  for(let i=0;i<w;i++,k++){z+=read(k);t[(j+1)*s+i+1]=t[j*s+i+1]+z}
+ }
+ return (x,y,x1,y1)=>{
+  const u=clamp(Math.floor(x*w/W),0,w-1),v=clamp(Math.floor(y*h/H),0,h-1);
+  const r=clamp(Math.ceil(x1*w/W),u+1,w),b=clamp(Math.ceil(y1*h/H),v+1,h);
+  return (t[b*s+r]+t[v*s+u]-t[b*s+u]-t[v*s+r])/((r-u)*(b-v));
+ };
+}
+async function readFrame(id){
+ let img=new Image();img.src=payload.images[id];await img.decode();
+ const canvas=$("c"+id);canvas.width=W;canvas.height=H;
+ const ctx=canvas.getContext("2d",{alpha:false,willReadFrequently:true,colorSpace:"srgb"});
+ ctx.drawImage(img,0,0,W,H);
+ const source=ctx.getImageData(0,0,W,H),data=source.data;
+ const tables=[0,1,2].map(c=>areaTable(W,H,i=>tolin[data[4*i+c]]));
+ if(payload.hdr){
+  let u=atob(payload.hdr[id]);
+  tables.push(areaTable(W/4,H/4,i=>(u.charCodeAt(2*i)+256*u.charCodeAt(2*i+1))/60));
+ }
+ const average=(x,y,r,b)=>tables.map(t=>t(x,y,r,b));
+ const dest=ctx.createImageData(W,H);
+ function tiles(l,mix){
+  if(mix===0){ctx.putImageData(source,0,0);return}
+  const o=dest.data,retain=1-mix;
+  for(let y=0;y<H;y+=l)for(let x=0;x<W;x+=l){
+   const b=Math.min(y+l,H),r=Math.min(x+l,W);
+   const v=average(x,y,r,b);
+   const u0=v[0]*mix,u1=v[1]*mix,u2=v[2]*mix;
+   for(let j=y;j<b;j++)for(let k=4*(W*j+x),end=k+4*(r-x);k<end;k+=4){
+    o[k]=rgb(u0+retain*tolin[data[k]]);o[k+1]=rgb(u1+retain*tolin[data[k+1]]);
+    o[k+2]=rgb(u2+retain*tolin[data[k+2]]);o[k+3]=255;
+   }
+  }
+  ctx.putImageData(dest,0,0);
+ }
+ return {average,tiles};
+}
+const preset=[
+ [.261,.228,.474,.474,.78,.048],
+ [.246,.355,.445,.672,.676,.387],
+ [.018,.542,.497,.542,.978,.542],
+ [.019,.738,.501,.738,.983,.738],
+ [.477,.218,.477,.588,.477,.963],
+ [.111,.082,.111,.51,.111,.939],
+ [.854,.199,.854,.59,.854,.981],
+];
+let ready=false,frames,geometry=preset[0].slice(),positions=[],curves=[],plots=[],drag=null;
+const dims=payload.hdr?4:3;
+const format=(z,k)=>Number.isFinite(z)?z.toFixed(k===3?0:1)+(k===2?"°":""):"—";
+const pointAt=t=>{
+ const [x,y,c,d,u,v]=geometry,b=1-t;
+ return [b*b*x+2*t*b*c+t*t*u,b*b*y+2*t*b*d+t*t*v];
+};
+function sample(){
+ const a=+$("span").value/2;
+ let xy=[],s=[0],n=N*4;
+ for(let j=0;j<=n;j++){
+  const [x,y]=pointAt(j/n);xy.push([x*W,y*H]);
+  if(j)s.push(s[j-1]+Math.hypot(xy[j][0]-xy[j-1][0],xy[j][1]-xy[j-1][1]));
+ }
+ positions=[];
+ for(let j=0,l=1;j<=N;j++){
+  const distance=s[n]*j/N;
+  while(l<n&&s[l]<distance)l++;
+  const t=clamp((distance-s[l-1])/Math.max(.0001,s[l]-s[l-1]));
+  positions.push(xy[l].map((v,k)=>Math.round(xy[l-1][k]*(1-t)+t*v)));
+ }
+ curves=frames.map(f=>positions.map(([x,y])=>{
+  const value=f.average(x-a,y-a,x+a,y+a);
+  return {value,lab:lab(value)};
+ }));
+ $("samples").textContent="轨迹长度 "+Math.round(s[n])+" px　·　等距取样 "+(N+1)+" 点";
+}
+function plates(){
+ const cover=+$("strength").value;
+ $("value").textContent=cover+"%";
+ frames.forEach(f=>f.tiles(+$("width").value,cover/100));
+}
+function pointer(){
+ const j=+$("bar").value,[x,y]=positions[j];
+ $("pos").textContent=(100*j/N).toFixed(1)+"%";
+ frames.forEach((f,i)=>{
+  const g=$("t"+i),w=g.clientWidth,h=g.clientHeight;
+  const [sx,sy,cx,cy,ex,ey]=geometry;
+  const d="M "+sx*w+" "+sy*h+" Q "+cx*w+" "+cy*h+" "+ex*w+" "+ey*h;
+  const n=+$("span").value;
+  g.innerHTML=$("line").checked?'<path class="rail" d="'+d+'"/><path class="wire" d="'+d+'"/><rect class="mark" x="'+(x-n*.5)*w/W+'" y="'+(y-n*.5)*h/H+'" width="'+n*w/W+'" height="'+n*h/H+'"/><circle cx="'+sx*w+'" cy="'+sy*h+'" r="5"/><circle cx="'+ex*w+'" cy="'+ey*h+'" r="4"/>':"";
+  const p=curves[i][j].lab;
+  $("point"+i).textContent="L "+format(p[0],0)+"　C/L "+format(p[1],1)+"%　h "+format(p[2],2)+(payload.hdr?"　"+format(p[3],3)+" nit":"");
+ });
+ plots.forEach(({svg,x0,w,top,y,readout},k)=>{
+  const a=curves[0][j].lab[k],b=curves[1][j].lab[k],x=x0+w*j/N;
+  let dots='<line x1="'+x+'" x2="'+x+'" y1="'+top+'" y2="'+(top+72)+'" stroke="var(--ink)" stroke-width="1" opacity=".6"/>';
+  [a,b].forEach((z,i)=>{if(Number.isFinite(z))dots+='<circle cx="'+x+'" cy="'+y(z)+'" r="3.5" stroke="var(--canvas)" fill="'+colors[i]+'"/>'});
+  svg.querySelector(".dots").innerHTML=dots;
+  readout.textContent="A "+format(a,k)+"   B "+format(b,k);
+ });
+}
+const names=["明度 L","相对彩度 C/L · %","色相 h · °","HDR 亮度 · cd/m²"];
+function graph(){
+ const root=$("channels"),cw=Math.floor(root.getBoundingClientRect().width);
+ if(cw<100)return;
+ const slim=cw<620,side=slim?0:176,left=side+(slim?32:42),w=Math.max(18,cw-left-15),top=slim?44:13;
+ root.innerHTML="";plots=[];
+ const y0=top+72;
+ for(let k=0;k<dims;k++){
+  const flat=curves.flatMap(f=>f.map(p=>p.lab[k]).filter(Number.isFinite));
+  let lo=0,hi=100;
+  if(k===1)hi=Math.max(36,Math.ceil(Math.max(0,...flat)/10)*10);
+  if(k===2){
+   lo=Math.max(0,Math.floor(Math.min(130,...flat)/5)*5);
+   hi=Math.min(360,Math.ceil(Math.max(165,...flat)/5)*5);
+  }
+  if(k===3)hi=Math.max(25,Math.ceil(Math.max(0,...flat)/25)*25);
+  const y=v=>y0-72*(v-lo)/(hi-lo);
+  const div=document.createElement("div");
+  div.className="channel";root.append(div);
+  const last=k===dims-1;
+  let h=y0+(last?33:10);
+  let content='<svg xmlns="http://www.w3.org/2000/svg" width="'+cw+'" height="'+h+'" role="img" aria-label="'+names[k]+'沿取样路径的两条曲线">';
+  content+='<g font-family="inherit" fill="var(--ink)"><text font-size="14" x="0" y="'+(slim?19:42)+'">'+names[k]+'</text>';
+  content+='<text font-size="12" xml:space="preserve" class="values" text-anchor="'+(slim?"end":"start")+'" x="'+(slim?cw-1:0)+'" y="'+(slim?19:65)+'" fill="var(--muted)"></text>';
+  for(let i=0;i<3;i++){
+   const v=lo+i*(hi-lo)*.5,p=y(v);
+   content+='<line x1="'+left+'" x2="'+(left+w)+'" y1="'+p+'" y2="'+p+'" stroke="var(--line)"/>';
+   content+='<text fill="var(--muted)" x="'+(left-8)+'" y="'+(p+4)+'" font-size="12" text-anchor="end">'+v+'</text>';
+  }
+  for(let i=0;i<=4;i++){
+   const x=left+w*i/4;
+   content+='<line x1="'+x+'" x2="'+x+'" y1="'+top+'" y2="'+y0+'" stroke="var(--line)"/>';
+   if(last)content+='<text x="'+x+'" y="'+(y0+23)+'" text-anchor="'+(i===4?"end":i===0?"start":"middle")+'" font-size="12" fill="var(--muted)">'+(i===0?"起点":i===4?"终点":i*25+"%")+'</text>';
+  }
+  for(let i=0;i<2;i++){
+   let d="",lastValue=NaN;
+   curves[i].forEach((c,j)=>{
+    const z=c.lab[k];
+    if(Number.isFinite(z)){
+     let join=Number.isFinite(lastValue)&&(k!==2||Math.abs(z-lastValue)<180);
+     d+=(join?"L":"M")+(left+w*j/N).toFixed(2)+","+y(z).toFixed(2);
+    }
+    lastValue=z;
+   });
+   content+='<path d="'+d+'" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" stroke="'+colors[i]+'" '+(i?'stroke-dasharray="6 4"':'')+'/>';
+  }
+  content+='<g class="dots"></g></g></svg>';
+  div.innerHTML=content;
+  const svg=div.firstElementChild;
+  plots.push({svg,x0:left,w,top,y,readout:svg.querySelector(".values")});
+  const link=e=>{
+   const t=(e.clientX-svg.getBoundingClientRect().left-left)/w;
+   $("bar").value=Math.round(N*clamp(t));pointer();
+  };
+  svg.onpointermove=link;svg.onpointerdown=link;
+ }
+ pointer();
+}
+function refresh(){sample();graph()}
+function handle(id){
+ const el=$("t"+id);
+ const coord=e=>{
+  const r=el.getBoundingClientRect();return [clamp((e.clientX-r.x)/r.width),clamp((e.clientY-r.y)/r.height)];
+ };
+ el.addEventListener("pointerdown",e=>{
+  if(!ready||!e.isPrimary)return;
+  e.preventDefault();
+  const [x,y]=coord(e),[a,b,c,d,u,v]=geometry;
+  let dist=(q,r)=>Math.hypot((x-q)*el.clientWidth,(y-r)*el.clientHeight);
+  let end=$("line").checked&&dist(a,b)<18?0:$("line").checked&&dist(u,v)<18?4:-1;
+  drag={x,y,end,id,pointer:e.pointerId};el.setPointerCapture(e.pointerId);
+ });
+ el.addEventListener("pointermove",e=>{
+  if(!drag||drag.id!==id||e.pointerId!==drag.pointer)return;
+  const [u,v]=coord(e),{x,y,end}=drag;
+  if(end<0){
+   if(Math.hypot((u-x)*W,(v-y)*H)<6)return;
+   geometry=[x,y,(x+u)/2,(y+v)/2,u,v];
+  }else{geometry[end]=u;geometry[end+1]=v}
+  $("path").value="7";$("path").options[7].hidden=false;$("line").checked=true;
+  if(!busy){busy=true;requestAnimationFrame(()=>{refresh();busy=false})}
+ });
+ const stop=()=>{if(drag&&drag.id===id){drag=null;refresh()}};
+ el.onpointerup=el.onpointercancel=el.onlostpointercapture=stop;
+}
+let busy=false,over=false;
+$("width").onchange=plates;
+$("strength").oninput=()=>{
+ if(over)return;over=true;requestAnimationFrame(()=>{plates();over=false});
+};
+$("span").onchange=refresh;
+$("path").onchange=()=>{
+ const i=+$("path").value;if(i<7)geometry=preset[i].slice();
+ $("path").options[7].hidden=i!==7;$("line").checked=true;refresh();
+};
+$("line").onchange=pointer;
+$("bar").oninput=pointer;
+$("reset").onclick=()=>{
+ geometry=preset[0].slice();$("path").value="0";$("path").options[7].hidden=true;
+ $("width").value=30;$("span").value=64;$("strength").value=94;
+ $("line").checked=true;$("bar").value=80;plates();refresh();
+};
+window.addEventListener("resize",()=>{if(ready)graph()});
+document.querySelectorAll("input,button,select").forEach(el=>el.disabled=true);
+Promise.all([readFrame(0),readFrame(1)]).then(g=>{
+ frames=g;plates();refresh();handle(0);handle(1);
+ document.querySelectorAll("input,button,select").forEach(el=>el.disabled=false);
+ $("wait").textContent="";ready=true;
+ if(document.fonts)document.fonts.ready.then(graph);
+}).catch(e=>{$("wait").textContent="无法读取画面";console.error(e)});
+</script>
+</html>

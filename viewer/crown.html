@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>青時雨 · 水冠 / Rain crown</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<style>@@STYLE@@</style>
+</head>
+<body>
+<main>
+<canvas id="world" tabindex="0" aria-label="雨滴入水时的液面 / Water surface during impact"></canvas>
+<header>
+ <div class="brand">
+  <svg viewBox="0 0 38 42" width="38" height="42" fill="none" stroke-width="1.1" stroke="currentColor" aria-hidden="true">
+   <path d="M19 1C19 5 14 10 14 13A5 5 0 0 0 24 13C24 10 19 5 19 1Z" fill="currentColor"/>
+   <ellipse cx="19" cy="32" rx="18" ry="8"/><ellipse cx="19" cy="32" rx="11" ry="4"/>
+   <path d="M7 16v12m24-12v12M19 23v8"/>
+  </svg>
+  <div><h1>青時雨</h1><div class="micro">AOSHIGURE</div></div>
+ </div>
+ <nav aria-label="图层 / Layer">
+  <button data-layer="0" data-i="skin" aria-pressed="true">液面</button>
+  <button data-layer="1" data-i="markers" aria-pressed="false">粒子</button>
+  <button data-layer="2" data-i="cross" aria-pressed="false">剖面</button>
+ </nav>
+ <div class="right">
+  <button id="language" aria-label="English / 中文">EN</button>
+  <button id="info" aria-label="说明 / Information"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9"/><path d="M12 10v7"/><circle cx="12" cy="7" r=".6" fill="currentColor"/></svg></button>
+ </div>
+</header>
+<section id="title">
+ <div class="micro" data-i="chapter">03 ／ 雨落石径</div>
+ <h2 data-i="heading">水冠</h2>
+ <div id="elapsed"><span id="time">—</span> <span>ms</span></div>
+ <div id="counter"></div>
+</section>
+<div id="speed" hidden>
+ <div><span data-i="speed">粒子速度</span> · m/s</div>
+ <div id="ramp"></div>
+ <div class="axis"><span>0</span><span>2</span><span>4+</span></div>
+</div>
+<div id="plane" hidden>
+ <label for="cut"><span data-i="depth">剖切位置</span><span id="cutLabel"></span></label>
+ <input type="range" id="cut" min="-1000" max="1000" value="0">
+</div>
+<footer>
+ <div class="row">
+  <div class="basis"><span id="ruler"></span><span id="metric"></span></div>
+  <div id="hint" data-i="hint">拖动旋转　·　滚轮缩放　·　双击对焦</div>
+  <div class="right">
+   <button class="text" id="spin" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none"><path d="M16 6q6 1.5 6 6t-10 5Q2 17 2 12t9-6m-3-3 3 3-3 3"/></svg>
+    <span data-i="spin">环绕</span>
+   </button>
+   <button class="text" id="home">
+    <svg viewBox="0 0 24 24" fill="none"><path d="M4 11a8 8 0 1 1 2 6M4 5v6h6"/></svg>
+    <span data-i="home">复位</span>
+   </button>
+  </div>
+ </div>
+ <div class="row" id="transport">
+  <button id="play" aria-label="播放 / Play" aria-pressed="false">
+    <svg viewBox="0 0 24 24" stroke="none"><path id="playShape" d="M7 4 20 12 7 20Z" fill="currentColor"/></svg>
+  </button>
+  <button id="prev" aria-label="前一帧 / Previous">
+   <svg viewBox="0 0 24 24" fill="none"><path d="m14 6-6 6 6 6"/></svg>
+  </button>
+  <div id="strip">
+   <div id="track"></div><div id="progress"></div><div id="marks"></div>
+   <input type="range" min="0" max="10000" value="0" step="1" id="clock" aria-label="时间 / Simulation time">
+  </div>
+  <button id="next" aria-label="下一帧 / Next">
+   <svg viewBox="0 0 24 24" fill="none"><path d="m10 6 6 6-6 6"/></svg>
+  </button>
+  <output id="index">—</output>
+ </div>
+</footer>
+<dialog id="detail">
+ <button id="dismiss" aria-label="关闭 / Close"><svg viewBox="0 0 24 24" fill="none"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+ <div class="micro">SHINJUKU GYOEN · 03</div>
+ <h2 data-i="about">雨滴入水</h2>
+ <p data-i="p1"></p><p data-i="p2"></p><p data-i="p3"></p>
+ <p class="subtle" data-i="keys"></p>
+</dialog>
+<div id="busy" role="status" data-i="opening">载入水面…</div>
+</main>
+<script type="application/json" id="archive">@@DATA@@</script>
+<script>@@SCRIPT@@</script>
+</body>
+</html>

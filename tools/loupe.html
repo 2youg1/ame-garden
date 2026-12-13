@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雨庭 · 材质放大镜</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11191d;color:#d4dddb;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1510px;margin:auto;padding:24px 4vw}
+header,nav,footer,.measures,.controls{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px}
+h1{font-size:21px;margin:0;font-weight:550;letter-spacing:.11em}aside,small,footer,output,.note{font-size:13px;color:#a5b3b8}small{font-variant-numeric:tabular-nums}
+button{cursor:pointer;background:none;border:1px solid #3a494d;color:inherit;font:inherit;padding:5px 12px;border-radius:5px}button[aria-pressed=true]{background:#ccdfd8;color:#122828;border-color:#ccdfd8}button:hover{border-color:#ccdfd8}
+nav{justify-content:flex-start;margin:18px 0 9px}
+.controls{margin:10px 0;gap:12px;align-items:center;justify-content:flex-start}
+.controls>*{display:flex;gap:8px;align-items:center}input{accent-color:#a9c9bf}
+canvas{display:block;width:100%;height:auto;background:#0e1518}#view{cursor:crosshair;touch-action:none}
+#strip{margin:12px 0 0;display:grid;gap:10px}figure{margin:0;position:relative}figcaption{position:absolute;left:8px;top:7px;background:#101b20dd;padding:1px 8px;border-radius:4px}
+#range{max-width:26vw}#pos{margin-left:auto}#key{display:inline-block;width:144px;height:9px;border-radius:2px;background:linear-gradient(to right,#112030 0%,#1f4e70 15%,#449ba5 33%,#f6db92 50%,#ef8542 67%,#d53d2a 86%,#771539 100%)}
+#read{min-height:25px}.note{margin:3px 0 10px}.measures{margin:15px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));align-items:start;border-top:1px solid #425053;padding-top:12px}
+strong{display:block;font-size:21px;font-weight:500;font-variant-numeric:tabular-nums}
+footer{margin-top:13px;border-top:1px solid #425053;padding-top:15px}
+@media(max-width:800px){main{padding:15px 12px}button{font-size:13px;padding:4px 9px}#strip{grid-template-columns:1fr!important}input[type=range]{width:117px}}
+</style>
+<main>
+<header><h1>雨庭 · 材质放大镜</h1><small id="meta"></small></header>
+<nav id="tabs" aria-label="分层检查"></nav>
+<aside id="read"></aside>
+<div class="controls">
+<div id="takes" aria-label="版本"></div>
+<label id="wipe"><input type="checkbox" id="compare">划线比较<input type="range" id="range" aria-label="分界" min="0" max="100" value="50"></label>
+<label>倍率<input type="range" id="mag" min="2" max="12" value="4"><span id="factor"></span></label>
+<button id="pin" aria-pressed="false">锁定取样点</button>
+<output id="pos"></output>
+</div>
+<canvas id="view" tabindex="0" aria-label="主视图，用方向键移动取样框"></canvas>
+<div id="strip"></div>
+<div class="measures" id="stats"></div>
+<aside id="notice"></aside>
+<footer>按同一根中心光线读取材质，关闭了景深、雾化、光晕和后期调色。数值限于当前机位可见的座面，包含不同视角和受光条件的影响。<span>方向键移动 · Shift 加速 · 空格锁定 · A / B / C 切换</span></footer>
+</main>
+<script>
+'use strict'
+const info=/*CAMERA*/null
+const $=id=>document.getElementById(id)
+const layers={
+ front:['底片','相同显示曲线下的表面出射光。只显示木构件、花和水珠。'],
+ body:['漫反射','从木材内部重新散射出来的光。此层能分清吸湿造成的暗斑和高光。'],
+ shine:['镜面反射','与漫反射保持相同曝光，含木面和连续水膜的镜面响应。'],
+ fraction:['反光占比','镜面亮度占总亮度的比例　0% <i id="key"></i> 100%　浅黄对应 50%，橙红区以镜面反射为主。'],
+ pigment:['木材底色','吸湿后的反照率，已排除环境照明。'],
+ rough:['粗糙度','木材在当前视角下参与照明计算的有效粗糙度。黑色光滑，白色粗糙。'],
+ film:['水膜覆盖','白色为完整覆盖，黑色为裸露木纤维。孔隙里的水和独立水珠另计。'],
+ slope:['坡度放大','用颜色放大法线斜率。红色沿横纹变化，绿色沿顺纹变化，平面为中灰。'],
+ left:['左掠射','左侧 8° 虚拟狭缝灯。排除木材底色，检查微表面朝向和 28 毫米内的几何遮挡。'],
+ right:['右掠射','右侧 8° 虚拟狭缝灯。切换左右，检查凹槽和接触线随光向发生的变化。'],
+ water:['水珠透镜','保留水珠原始亮度，压暗其余材质以检查折射、轮廓和反射层次。'],
+ scale:['水珠尺度','颜色表示已记录的公称接触直径。蓝色小于约 0.5 毫米，绿色接近 1 毫米，红色大于 2 毫米。'],
+ returning:['水珠反射','首次碰到空气和水的界面时反射的环境光。此层单独提亮两档，便于检查树影和天光。'],
+ through:['水珠折射','光线穿过入射面后取回的颜色，包含折射、内部反射和承托表面。'],
+ fresnel:['水珠反光占比','首次界面反射占水珠总出射亮度的比例。两端都是按未调色的亮度计算。0% <i id="key"></i> 100%']
+}
+const {width:w,height:h,frame,shot}=info.camera
+const c=$('view'),ctx=c.getContext('2d'),count=info.images.length
+c.width=w;c.height=h
+$('meta').textContent='镜头 '+String(shot).padStart(2,'0')+'　帧 '+frame+'　'+w+' × '+h
+if(count<2){$('wipe').style.display='none';$('takes').style.display='none'}
+let selected=0,mode='front',mx=info.pin?.[0]??.77*w,my=info.pin?.[1]??.72*h,locked=false,generation=0,ready=[]
+const letter=i=>'ABC'[i]
+const fmt=x=>Number(x).toFixed(1)
+function button(root,title,act){
+ const b=document.createElement('button');b.textContent=title;b.onclick=act;$(root).appendChild(b);return b
+}
+const setActive=(b,on)=>b.setAttribute('aria-pressed',String(on))
+const tabs=Object.entries(layers).filter(([k])=>info.images.every(image=>k in image)).map(([k,[name]])=>[k,button('tabs',name,()=>{mode=k;update()})])
+const choices=info.images.map((_,i)=>button('takes',letter(i),()=>select(i)))
+function select(i){if(i>=count)return;selected=i;update()}
+$('strip').style.gridTemplateColumns='repeat('+count+',minmax(0,1fr))'
+const strips=info.images.map((_,i)=>{
+ const fig=document.createElement('figure'),cap=document.createElement('figcaption'),canvas=document.createElement('canvas')
+ canvas.width=count===1?900:560;canvas.height=count===1?224:271
+ cap.textContent=letter(i)
+ fig.append(canvas,cap);$('strip').appendChild(fig);return canvas
+})
+function draw(){
+ if(!ready.length)return
+ let x=Math.floor(w*+$('range').value/100)
+ ctx.drawImage(ready[selected],0,0)
+ const compare=$('compare').checked&&count>1
+ if(compare){
+  let second=selected===0?1:0
+  ctx.save();ctx.beginPath();ctx.rect(x,0,w-x,h);ctx.clip();ctx.drawImage(ready[second],0,0);ctx.restore()
+  ctx.fillStyle='#d7f9e4';ctx.fillRect(x,0,1,h)
+  ctx.font=Math.round(17*w/1024)+'px system-ui'
+  ctx.fillText(letter(selected),w*.014,h*.053);ctx.fillText(letter(second),w*.966,h*.053)
+ }
+ let box=[0,0,0,0]
+ const m=+$('mag').value
+ $('factor').textContent=m+'×'
+ for(let i=0;i<count;i++){
+  const cup=strips[i],dc=cup.getContext('2d')
+  const bw=Math.min(Math.round(cup.width/m),w),bh=Math.min(Math.round(cup.height/m),h)
+  box=[Math.min(w-bw,Math.max(0,Math.floor(mx-bw/2))),Math.min(h-bh,Math.max(0,Math.floor(my-bh/2))),bw,bh]
+  dc.imageSmoothingEnabled=false
+  dc.clearRect(0,0,cup.width,cup.height)
+  dc.drawImage(ready[i],...box,0,0,cup.width,cup.height)
+ }
+ ctx.strokeStyle='#092121';ctx.lineWidth=3;ctx.strokeRect(...box)
+ ctx.strokeStyle=locked?'#ffd697':'#e5f4ed';ctx.lineWidth=1;ctx.strokeRect(...box)
+ $('pos').textContent=Math.floor(mx)+' × '+Math.floor(my)+' px'
+}
+async function update(){
+ const stamp=++generation
+ tabs.forEach(([k,b])=>setActive(b,k===mode))
+ choices.forEach((b,i)=>setActive(b,selected===i))
+ $('read').innerHTML=layers[mode][1]
+ const images=info.images.map(obj=>{const image=new Image();image.src=obj[mode];return image})
+ await Promise.all(images.map(pic=>pic.decode()))
+ if(stamp!==generation)return
+ ready=images;draw()
+ const m=info.metrics[selected]
+ let values=[
+ ['反光占比中位数',fmt(m.fraction[1]*100)+'%'],['反光过半的面积',fmt(m.gloss_dominant_pct)+'%'],
+ ['最大连续反光区',fmt(m.largest_gloss_island_pct)+'%'],['横纹坡度中位数',fmt(m.across_slope_deg[1])+'°'],
+ ['顺纹坡度中位数',fmt(m.along_slope_deg[1])+'°'],['可辨水珠区域',m.water_islands_4px]]
+ const optical=(!m.seat_pixels||['returning','through','fresnel','water','scale'].includes(mode))&&m.water_paths
+ if(optical){
+  const f=a=>a.length?fmt(a[1]*100)+'%':'—'
+  const details=(name,c)=>[[name+'水珠像素',String(c.pixels)],[name+'反光占比中位数',f(c.fraction)],[name+'亮度 P99',c.p99_exit===null?'—':c.p99_exit.toFixed(2)]]
+  values=[...details('木面',optical.wood),...details('花瓣',optical.flower)]
+ }else if(!m.seat_pixels)values=[['可辨木面水珠区域',m.water_islands_4px]]
+ $('stats').innerHTML=values.map(([key,v])=>'<div><small>'+letter(selected)+'　'+key+'</small><strong>'+v+'</strong></div>').join('')
+ $('notice').textContent='连续反光区按四邻接统计，面积分母为可见座面。水珠区域按不小于 4 像素的连通块计数，遮挡、重叠和取样率均会影响数量。'
+ if(optical)$('notice').textContent='按相机中心射线命中的像素统计。P99 是未调色出射亮度的第 99 百分位，数值可以大于 1。水珠的形状、投影面积和遮挡都会影响测量。'
+}
+function position(e){const r=c.getBoundingClientRect();mx=(e.clientX-r.left)*w/r.width;my=(e.clientY-r.top)*h/r.height;draw()}
+function toggle(){locked=!locked;setActive($('pin'),locked);draw()}
+c.onpointermove=e=>{if(!locked)position(e)}
+c.onclick=e=>{position(e);if(!locked)toggle()}
+$('pin').onclick=toggle
+for(const id of ['mag','compare','range'])$(id).oninput=draw
+$('range').oninput=()=>{$('compare').checked=true;draw()}
+document.onkeydown=e=>{
+ if(e.target.tagName==='INPUT'||e.target.tagName==='BUTTON')return
+ let key=e.key.toUpperCase(),i='ABC'.indexOf(key)
+ if(i>=0&&key.length===1)select(i)
+ if(key===' '){e.preventDefault();toggle()}
+ if(!key.startsWith('ARROW'))return
+ e.preventDefault()
+ let delta=e.shiftKey?12:1
+ mx=Math.min(w-1,Math.max(0,mx+delta*((key==='ARROWRIGHT')-(key==='ARROWLEFT'))))
+ my=Math.min(h-1,Math.max(0,my+delta*((key==='ARROWDOWN')-(key==='ARROWUP'))))
+ draw()
+}
+update()
+</script>
+</html>

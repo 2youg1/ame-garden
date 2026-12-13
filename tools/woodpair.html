@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>木面微滴 · 同光线对照</title>
+<style>
+:root{color-scheme:dark;--fg:#eee8db;--dim:#b2b9af;--line:#37403b;--mint:#ace3cb;--page:#101714}
+*{box-sizing:border-box}body{margin:auto;max-width:1380px;padding:4.6vh 4vw 7vh;background:var(--page);color:var(--fg);font:15px/1.56 system-ui,sans-serif}
+h1{font:normal clamp(1.75rem,3vw,2.7rem)/1.2 Georgia,"Songti SC","Songti TC",serif;letter-spacing:.06em;margin:.33em 0}
+h2{font-weight:500;margin:0 0 1em;font-size:15px;letter-spacing:.14em}header{display:flex;justify-content:space-between;align-items:end;border-bottom:1px solid var(--line);padding-bottom:1.1em;gap:14px;flex-wrap:wrap}
+small,label,footer,p{color:var(--dim)}p{margin:0}small{font:12px/1.5 monospace;letter-spacing:.14em;color:var(--mint)}
+nav{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:1.5em 0}nav label{margin-left:auto}
+button{font:inherit;padding:.35em .88em;background:none;color:var(--dim);border:1px solid var(--line);border-radius:4px;cursor:pointer}
+button[aria-pressed=true],button:hover{background:var(--mint);color:#122c26;border-color:transparent}
+main{display:grid;grid-template-columns:minmax(0,4fr) minmax(236px,1.17fr);gap:26px}
+figure{margin:0}canvas{display:block;width:100%;background:#18201e;touch-action:none;cursor:crosshair}
+aside{border-inline-start:1px solid var(--line);padding-inline-start:21px}
+figcaption{display:flex;justify-content:space-between;align-items:center;margin:12px 0 6px;font-size:13px;color:var(--dim);gap:10px}
+input{accent-color:#b3dcc6;vertical-align:middle;max-width:100%;flex-grow:1}input#zoom{width:7.2em}
+#matrix{min-width:200px}#matrix div{display:flex;gap:6px;justify-content:space-between;padding:.39em 0;border-bottom:1px solid #29332f;color:var(--dim);font-size:13px}
+output{color:var(--fg);font:14px/1.5 monospace}#where{color:var(--mint);font:13px monospace}
+footer{display:grid;gap:1.7em;grid-template-columns:repeat(3,1fr);margin-top:2em;padding-top:1.3em;border-top:1px solid var(--line);font-size:14px}
+b{font-weight:500;color:var(--fg)}#legend{font-size:13px;min-height:3em}#context{margin-top:1.3em;font-size:14px}
+@media(max-width:820px){body{padding-inline:4vw}main,footer{grid-template-columns:1fr}aside{padding:0;border:0}#matrix{display:grid;gap:0 5vw;grid-template-columns:1fr 1fr}nav label{margin-left:0}}
+</style>
+<header><div><small id="meta">AME　 /　 TIMBER</small><h1>木面微滴</h1><p>沿同一条光线，观察微滴怎样改变木材的亮度。</p></div><small>LINEAR LIGHT &nbsp; / &nbsp; 32 BIT</small></header>
+<nav id="modes"><button data-mode="pair" aria-pressed="true">左右对照</button><button data-mode="head">水珠分布</button><button data-mode="wick">吸水</button><button data-mode="split">反射占比</button><button data-mode="ev">亮度差</button><label>放大 <input id="zoom" type="range" min="1" max="5" step=".5" value="1"> <output id="z">1×</output></label></nav>
+<main>
+<figure>
+<canvas id="image" aria-label="同光线亮度对照，拖动可移动放大位置"></canvas>
+<figcaption><span>有微滴</span><input id="wipe" aria-label="移动对比分界" type="range" min="0" max="100" step=".2" value="50"><span>隐去微滴</span></figcaption>
+<p id="legend">正在解压浮点记录…</p>
+</figure>
+<aside><h2>单点读数</h2><div id="where">—</div><div id="matrix"></div><p id="context"></p></aside>
+</main>
+<footer><p><b>对照条件</b><br>两边都保留表面薄膜、木孔含水、光源和机位。右边只隐去细小水珠和它们脚下的润湿圈。单独建模的水滴以紫色标识。</p>
+<p><b>读图</b><br>灰阶两侧共用一条显示曲线。黑背景代表其他材质。放大查看时拖动画面可平移，移动指针读取全精度数据。</p>
+<p><b>亮度差</b><br>对有、无微滴的线性亮度求比值并取以 2 为底的对数。负一档对应亮度减半。数值描述当前光照和视角，无法单独决定一种材质是否真实。</p></footer>
+<script>
+"use strict";
+const records=/*RECORDS*/null;
+const el=id=>document.getElementById(id),cv=el('image'),ctx=cv.getContext('2d');
+const {info,fields,report}=records, {w,h}=info, count=w*h;
+let mode='pair',cx=w/2,cy=h/2,power=1,drag=null,ready=false;
+const arrays={},clamp=v=>Math.max(0,Math.min(1,v));
+const desc={
+ pair:'移动分界线，比较水滴在同一处木纹上的亮暗变化。紫色标明另有几何的水滴。',
+ head:'青白色为微滴头部，金色为吸水边缘和尾迹。底图只显示木材亮度。',
+ wick:'青色显示木孔里吸收的水，暖色标出柱脚的毛细上升区。两者可以重叠。',
+ split:'浅青色表示反射占线性亮度的大部分，暗灰色区域以漫反射为主。',
+ ev:'蓝色代表变暗，橘色代表变亮，中灰代表几乎没有变化。颜色在两档时达到最深。'
+};
+function pos(x,y){
+ const i=Math.min(w-1,Math.max(0,Math.floor(cx+(x-w/2)/power)));
+ const j=Math.min(h-1,Math.max(0,Math.floor(cy+(y-h/2)/power)));
+ return i+w*j;
+}
+function read(idx){
+ const x=idx%w,y=Math.floor(idx/w),r=arrays.role[idx];
+ el('where').textContent=x+'  ×  '+y+'　 '+['其他材质','柱面','其他木面','独立水滴'][r];
+ const values=[['微滴覆盖','head','%'],['边缘与尾迹','trail','%'],['孔隙含水','uptake','%'],['表面水厚','mm','μm'],['反射','gloss'],['漫反射','body'],['有微滴','shaded'],['隐去微滴','clear'],['相差','stops',' EV']];
+ const panel=el('matrix');panel.replaceChildren();
+ for(const [title,key,unit] of values){
+  const row=document.createElement('div'),value=document.createElement('output');
+  const m=unit==='%'?100:unit==='μm'?1000:1;
+  value.textContent=r===1||r===2?(arrays[key][idx]*m).toFixed(m>1?1:4)+(unit||''):'—';
+  row.append(title,value);panel.append(row);
+ }
+}
+function paint(){
+ if(!ready)return;
+ cx=Math.max(w/(2*power),Math.min(w-w/(2*power),cx));cy=Math.max(h/(2*power),Math.min(h-h/(2*power),cy));
+ const im=ctx.createImageData(w,h),buf=im.data,split=Math.round(+el('wipe').value*w/100);
+ const a=arrays;
+ for(let y=0,j=0;y<h;y++)for(let x=0;x<w;x++,j+=4){
+  let k=pos(x+.5,y+.5),r=0,g=0,b=0,role=a.role[k];
+  if(role===1||role===2){
+   let f=Math.max(0,x<split?a.shaded[k]:a.clear[k]);
+   let base=.109+.34*Math.sqrt(clamp(a.clear[k]));
+   if(mode==='pair'){r=g=b=Math.sqrt(f/(f+.243))}
+   if(mode==='head'){r=.19*base+.92*(a.trail[k]-a.head[k])+.47*a.head[k];g=.64*base+.57*a.trail[k]+.43*a.head[k];b=base+.8*a.head[k]}
+   if(mode==='wick'){r=base*.47+.83*a.wick[k];g=base+.44*a.uptake[k]+.21*a.wick[k];b=.54*base+.67*a.uptake[k]}
+   if(mode==='split'){let v=clamp(a.gloss[k]/Math.max(.000001,a.shaded[k]));r=.079+.49*v;g=.141+.847*v;b=.17+.687*v}
+   if(mode==='ev'){let t=Math.min(1,Math.max(-1,.5*a.stops[k]));r=.488+.504*t;g=.49+.109*t;b=.51-.463*t}
+  }else if(role===3){r=.64;g=.44;b=.84}
+  else{r=.036;g=.061;b=.051}
+  if(x===split&&split>0&&mode==='pair'){r=.77;g=1;b=.86}
+  buf[j]=255*r;buf[j+1]=255*g;buf[j+2]=255*b;buf[j+3]=255;
+ }
+ ctx.putImageData(im,0,0);
+ el('legend').textContent=desc[mode];el('z').textContent=power+'×';el('wipe').disabled=mode!=='pair';
+}
+async function load(){
+ const raw=Uint8Array.from(atob(records.payload),v=>v.charCodeAt(0));
+ const binary=await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+ if(binary.byteLength!==fields.length*count*4)throw Error('数据长度不符');
+ fields.forEach((key,i)=>{arrays[key]=new Float32Array(binary,i*count*4,count)});
+ cv.width=w;cv.height=h;ready=true;
+ el('meta').textContent='AME　/　镜头 '+info.shot+'　帧 '+info.frame+'　·　'+w+' × '+h;
+ const stat=report.column||report.other_wood;
+ el('context').textContent=stat.heads?'微滴头部覆盖该木面 '+(100*stat.heads.area).toFixed(2)+'%。其中亮度下降一档以上的占 '+(100*stat.heads.loss_one_stop).toFixed(2)+'%。':'这个取景区没有覆盖过半的微滴样本。';
+ const k=Math.max(0,arrays.head.findIndex((v,i)=>v>.88&&arrays.role[i]===1));
+ cx=k%w;cy=Math.floor(k/w);read(k);paint();
+ document.querySelectorAll('button[data-mode]').forEach(tab=>{tab.onclick=()=>{
+   document.querySelectorAll('button[data-mode]').forEach(t=>t.setAttribute('aria-pressed',t===tab));
+   mode=tab.dataset.mode;paint();
+ }});
+ el('zoom').oninput=e=>{power=+e.target.value;paint()};
+ el('wipe').oninput=paint;
+ cv.onpointerdown=e=>{drag=[e.clientX,e.clientY,cx,cy];cv.setPointerCapture(e.pointerId);cv.onpointermove(e)};
+ cv.onpointerup=cv.onpointercancel=()=>{drag=null};
+ cv.onpointermove=e=>{
+  let r=cv.getBoundingClientRect();
+  if(drag&&power>1){
+   cx=drag[2]+(drag[0]-e.clientX)*w/r.width/power;cy=drag[3]+(drag[1]-e.clientY)*h/r.height/power;paint();
+  }
+  read(pos((e.clientX-r.left)*w/r.width,(e.clientY-r.top)*h/r.height));
+ };
+}
+load().catch(e=>el('legend').textContent='读取失败，请用支持 DecompressionStream 的浏览器打开。'+e.message);
+</script>
+</html>

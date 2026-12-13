@@ -1,0 +1,41 @@
+{
+  "files": [
+    "japanese_cedar_planks_diff_8k.jpg",
+    "japanese_cedar_planks_nor_gl_8k.jpg",
+    "japanese_cedar_planks_arm_8k.jpg",
+    "japanese_cedar_planks_disp_8k.jpg"
+  ],
+  "authors": {
+    "Charlotte Baglioni": "Scanning",
+    "Rico Cilliers": "Processing "
+  },
+  "url": "https://polyhaven.com/a/japanese_cedar_planks",
+  "channels": [
+    "Diffuse",
+    "nor_gl",
+    "arm",
+    "Displacement"
+  ],
+  "sources": [
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/8k/japanese_cedar_planks/japanese_cedar_planks_diff_8k.jpg",
+      "sha256": "6bf1d467506e454d47e530b786ad2ca9d5e6bbbdb7cccac47b5f8d89a5413e6f",
+      "bytes": 30730947
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/8k/japanese_cedar_planks/japanese_cedar_planks_nor_gl_8k.jpg",
+      "sha256": "faf56957729157b6618891cd4a444c342f8d936aeb640f3f6062cbebb1f803fb",
+      "bytes": 64851128
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/8k/japanese_cedar_planks/japanese_cedar_planks_arm_8k.jpg",
+      "sha256": "edd73d8c079d754f8b189d849928173f4d2eef828cd402fd42903b05098cc8dc",
+      "bytes": 38452391
+    },
+    {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/8k/japanese_cedar_planks/japanese_cedar_planks_disp_8k.jpg",
+      "sha256": "dc9e6d78cc6192fd16f25790695090929647346764ac95f08596c6927137f3da",
+      "bytes": 4876890
+    }
+  ]
+}
