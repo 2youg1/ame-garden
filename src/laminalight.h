@@ -25,7 +25,7 @@ inline V sample(V p,V d,bool rose){
     // this small neighbourhood the roof and canopy probes take over.
     for(int i=0;i<5;i++){
         auto ray=rayhit(p,d,.072f,near);
-        rtcIntersect1(rt.world,&ray);
+        rt.intersectWorld(&ray);
         if(ray.hit.geomID==RTC_INVALID_GEOMETRY_ID||ray.hit.instID[0]!=RTC_INVALID_GEOMETRY_ID)break;
         auto kind=rt.meshes[ray.hit.geomID]->mat[ray.hit.primID].kind;
         if(kind==SEAT||kind==TILE||kind==CAST){

@@ -108,10 +108,22 @@ inline V azaleaLight(const Surf&s,V d,float dist,bool immersed=false){
   float cell=volume(p*1917.4f)-.5f;
   float gloss=ss(.371f,.873f,volume(p*117.f)+.21f*cell)*(.84f+.19f*fine);
   float fresnel=sorption::fresnel(sat(-dot(n,d)),1.394f);
-  auto trace=nectar::paths(s.u,v,s.a,s.b,px);
+  nectar::Sample trace;
+  nectar::Cuticle surface;
+  float guide;
+#ifdef GARDEN_DXR
+  if(uint t=s.petal){
+   trace={float(t&31)/31,float((t>>5)&31)/31,float((t>>10)&15)/15};
+   surface={float((t>>14)&31)/31,float((t>>19)&15)/15};
+   guide=float((t>>23)&63)/63;
+  }else
+#endif
+  {
+   trace=nectar::paths(s.u,v,s.a,s.b,px);
+   surface=nectar::epidermis(s.u,v,int(s.a),px);
+   guide=nectar::speckle(s.u,v,int(s.a),px,trace.primary+.67f*trace.minor);
+  }
   float line=trace.primary+.67f*trace.minor;
-  auto surface=nectar::epidermis(s.u,v,int(s.a),px);
-  float guide=nectar::speckle(s.u,v,int(s.a),px,line);
   float follicle=ss(.35f,.842f,volume(p*1394.f)+.097f*cell);
   float fold=ss(.18f,.84f,ruffle+.081f*cell);
   float thick=perianth::tissue(int(s.a),v,s.u);

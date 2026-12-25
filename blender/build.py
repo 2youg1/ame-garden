@@ -157,6 +157,9 @@ def make(args):
     scene=bpy.context.scene
     scene.name='Gyoen   /   '+TAKES[source.shot]
     defaults(scene,args.samples)
+    if args.hip:
+        from hip_device import enable
+        enable(scene)
     cameras(scene,source)
     wind=wind_action(track)
     if args.clouds:
@@ -204,6 +207,7 @@ def main():
     parser.add_argument('--maps',type=Path,default=ROOT/'assets'/'maps')
     parser.add_argument('--threads',type=int,default=0)
     parser.add_argument('--samples',type=int,default=128)
+    parser.add_argument('--hip',action='store_true',help='Use only HIP GPUs for Cycles in this process')
     parser.add_argument('--detail',choices=('joinery','bank','field','full'),default='full')
     parser.add_argument('--geometric-normals',action='store_true')
     parser.add_argument('--link',action='store_true',help='Leave image textures external')

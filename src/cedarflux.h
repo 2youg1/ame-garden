@@ -50,7 +50,7 @@ struct Return {
  V incoming(V eye,V d){
   float water=-eye.y/d.y;
   auto ray=rayhit(eye,d,min(water,65.f),.031f);
-  rtcIntersect1(rt.world,&ray);
+  rt.intersectWorld(&ray);
   V source=reflectionLights::lamp(eye,d,ray.ray.tfar,.0047f);
   auto view=[&](RTCRayHit&r,V p,V v){
    diffuse::Bands b;
@@ -72,7 +72,7 @@ struct Return {
   V r=reflect(d,n);
   float F=dielectric::split(d,n,1/dielectric::green).reflectivity;
   auto far=rayhit(p,r,69.f,.00041f);
-  rtcIntersect1(rt.world,&far);
+  rt.intersectWorld(&far);
   V amb=view(far,p,r);
   if(far.hit.geomID==RTC_INVALID_GEOMETRY_ID){
    float a=max(0.f,2.f*(1-dot(r,cfg.sun)));

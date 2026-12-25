@@ -24,6 +24,7 @@ inline void hydrate(){
  if(momiji::wide())momiji::pondweed::grow();
  rip.generate();
  rainbed::siteWater.update(cfg.clock);
+ if(throughfall::active())logtime("wet surface update");
  bool production=!getenv("VIEWS")&&!getenv("TEST");
  if(cfg.shot==19&&production)bluetail::build(cfg.t);
  if(cfg.fish)shoalScene();
@@ -87,6 +88,9 @@ inline void photograph(Film&film){
  const bool meter=getenv("GARDEN_METER")!=nullptr;
  auto start=meter?secs():0.;
  film.defocus();
+#ifdef GARDEN_DXR
+ if(meter)rayPlan::frame.defocus+=secs()-start;
+#endif
  if(plates::pass==plates::Still||plates::pass>=plates::Surface)return;
  vector<V> clear;
  bool meterRain=getenv("GARDEN_RAIN_METER")!=nullptr;
@@ -94,6 +98,9 @@ inline void photograph(Film&film){
  prepareRainGate();
  double t=meter?secs():0;
  rain(film);
+#ifdef GARDEN_DXR
+ if(meter)rayPlan::frame.rain+=secs()-t;
+#endif
  if(meterRain){
   // Differences in a display-like response. Measure the signed effect
   // of refraction against the same rays without the falling drops.
@@ -218,6 +225,13 @@ inline vector<ExposureSlice> shutter(int phases){
 
 inline void renderFrame(int index,int frame,int width){
  const double begin=secs();
+#ifdef GARDEN_DXR
+ rayPlan::frame={};
+#ifdef GARDEN_MATERIAL_METER
+ materialMeter::reset();
+#endif
+ rayPlan::frame.start=dxr::timing();
+#endif
  double trace=0,lens=0,resolve=0;
  int h=width*9/16;
  cfg.frame=frame;
@@ -227,6 +241,7 @@ inline void renderFrame(int index,int frame,int width){
  for(int k=0;k<phases;k++){
   float offset=((k+.5f)/phases-.5f)*(cfg.shot==6?.0064f*24.f/flagclock::playback:cfg.shot==1?.332f:pathflow::active()?pathflow::opening(frame):cfg.shot==2?maple::window(frame):cfg.shot==10?inFlight::gate(frame/24.f):cfg.shot==5?petalflow::gate(frame/24.f):cfg.shot==12?.306f:cfg.shot==13?wetpatch::window(frame/24.f):.477f);
   cfg.N=phases>1?max(2,(samples+phases-1)/phases):samples;
+  const double phaseStart=secs();
   animate((frame+offset)/24.f);
   if(climate::garden.enabled){
    climate::garden.advance(cfg.t);
@@ -237,7 +252,9 @@ inline void renderFrame(int index,int frame,int width){
   viewfinder(index);
   sorption::specimen(index);
   cam.setup(width,h);
+  double beforeHydrate=secs();
   hydrate();
+  double afterHydrate=secs();
   float exposure=cfg.shutter;
   if(cfg.shot==5)exposure=petalflow::exposure(frame/24.f);
   if(cfg.shot==10)exposure=inFlight::gate(frame/24.f)/24.f*surfaceWave::velocity(cfg.t-3.82f);
@@ -245,21 +262,70 @@ inline void renderFrame(int index,int frame,int width){
   if(cfg.shot==19)exposure=.477f/24.f*reedwater::rate(cfg.t);
   if(cfg.shot==18)exposure*=.74f;
   corollaLoad::shutter(cfg.clock,cfg.quality>0?exposure/phases:0);
-  rt.flex(cfg.clock, cfg.quality>0?exposure/phases:0);
-  if(cfg.shot==18)thinshadow::interval.project();
+  bool secondary=false;
+#ifdef GARDEN_DXR
+  secondary=getenv("GARDEN_SECONDARY_WIND")&&getenv("GARDEN_EFFICIENCY")&&gpuBake::ready&&
+            cfg.shot!=0&&(!rayPlan::opticalShot()||cfg.shot==14||cfg.shot==18)&&rayPlan::cameraBatchShot()&&!rayPlan::eligibility(width,cfg.N)&&
+            !getenv("GARDEN_CPU_REFLECT")&&!getenv("GARDEN_RAY_TAPS")&&cfg.N<=12;
+#endif
+  rt.flex(cfg.clock, cfg.quality>0?exposure/phases:0,secondary);
+  if(cfg.shot==18&&!thinshadow::interval.deferToCamera())thinshadow::interval.project();
   swept::commit(exposure/phases);
   if(cfg.fish&&phases==1)shoalShutter(gateAngle()/(360.f*24.f));
-  rt.rebuild();
-  momiji::skylight();
+  bool deviceCrown=false;
+#ifdef GARDEN_DXR
+  deviceCrown=momiji::wide()&&cfg.shot==0&&cfg.N==2&&gpuBake::ready&&rt.splitCrown&&
+    gpuBake::requested()&&getenv("GARDEN_SESSION")&&getenv("GARDEN_DXR_CROWN")&&
+    !getenv("GARDEN_STATIC_SKYLIGHT")&&!getenv("GARDEN_CANOPY_TRANSFER")&&!cfg.quality&&
+    arbour.face.size()<16777216;
+#endif
+  rt.rebuild(deviceCrown);
+  momiji::Fan fan;
+  double afterActors=secs();
+#ifdef GARDEN_DXR
+  gpuBake::preparedWorld=false;
+  vector<dxr::Hit> coneHits;
+  if(deviceCrown){
+   try{
+    double start=secs();
+    gpuBake::buildWorld(plantmotion::active?.5f:sat(cfg.motion),true);
+    gpuBake::preparedWorld=true;
+    if(!momiji::traceFan(fan)){
+        rt.rebuild();deviceCrown=false;
+    }
+    constexpr int width=momiji::ConeMap::efficientWidth,w=width+width/3,h=width*9/16+width/3;
+    float ratio=width/float(cam.w),margin=width/6.f;
+    vector<dxr::Ray> queries(w*h);
+    coneHits.resize(w*h);
+    #pragma omp parallel for schedule(static)
+    for(int j=0;j<h;j++)for(int i=0;i<w;i++){
+     V d=cam.ray((i+.5f-margin)/ratio,(j+.5f-margin)/ratio);
+     V p=d.y<-.037f?cam.pos+d*((cfg.waterLevel-cam.pos.y)/d.y):cam.pos;
+     queries[j*w+i]=frameDX::ray(p,reflect(d,Y),.0001f,d.y<-.037f?180.f:.0001f);
+    }
+    dxr::closest(queries.data(),coneHits.data(),unsigned(queries.size()),true);
+    if(getenv("GARDEN_METER"))fprintf(stderr,"AG_CROWN_V1 faces=%zu probes=%zu world_and_probes=%.6f\n",
+        arbour.face.size(),coneHits.size(),secs()-start);
+   }catch(const std::exception& e){
+    coneHits.clear();gpuBake::preparedWorld=false;gpuBake::fail(e);
+    deviceCrown=false;rt.rebuild();
+   }
+  }
+#endif
+  momiji::skylight(false,deviceCrown?&fan:nullptr);
   if(momiji::wide())momiji::pondweed::shelf.scatter(
    [](V p,float dx){float light;return lakeNormal(p,-cfg.sun,.41f*dx,light);},
-   [](V p){
-    V pass=momiji::skyRay(0,0,p+Y*.0004f,cfg.sun);
+   [&](V p,int i){
+    V pass=deviceCrown?fan.pass[fan.shelf+i]:momiji::skyRay(0,0,p+Y*.0004f,cfg.sun);
     return .178f+.822f*pass.y;
    });
-  if(momiji::wide())momiji::cone.prepare([](V p,V r,float &distance){
+  if(momiji::wide())momiji::cone.prepare([&](V p,V r,float &distance,int pixel){
    auto hit=rayhit(p,r,180.f);
+#ifdef GARDEN_DXR
+   if(!(coneHits.empty()?cast(hit):frameDX::resolve(hit,coneHits[pixel])))return sky(r);
+#else
    if(!cast(hit))return sky(r);
+#endif
    distance=hit.ray.tfar;
    Surf s(hit,p,r);
    V c=shadeSurface(s,r,hit.ray.tfar,1);
@@ -272,9 +338,21 @@ inline void renderFrame(int index,int frame,int width){
   pathflow::bounce.bake();
   spillway::returned.bake();
   spillway::drift.update();
+  if(throughfall::active())logtime("start sensor");
+#ifdef GARDEN_DXR
+  if(getenv("GARDEN_METER"))
+   fprintf(stderr,"AG_PREP_V1 animation=%.6f hydrate=%.6f actors=%.6f fields=%.6f\n",
+           beforeHydrate-phaseStart,afterHydrate-beforeHydrate,afterActors-afterHydrate,secs()-afterActors);
+#endif
   Film film(width,h);
   double rays=secs();
+#ifdef GARDEN_MATERIAL_METER
+  materialMeter::active=true;
+#endif
   film.expose(shutter(phases));
+#ifdef GARDEN_MATERIAL_METER
+  materialMeter::active=false;
+#endif
   trace+=secs()-rays;
   double sensor=secs();
   photograph(film);
@@ -286,6 +364,10 @@ inline void renderFrame(int index,int frame,int width){
    if(k==phases-1)film.c.swap(combined);
   }
   lens+=secs()-sensor;
+#ifdef GARDEN_DXR
+  if(getenv("GARDEN_METER"))
+   fprintf(stderr,"AG_WORLD_V2 secondary=%d pose=%.6f embree=%.6f bytes=%zu\n",int(rt.secondaryWind()),rt.poseTime,rt.cpuBuild,rt.rest.bytes);
+#endif
   if(k==phases-1){
    double finish=secs();
    if(plates::pass==plates::Film){
@@ -293,7 +375,13 @@ inline void renderFrame(int index,int frame,int width){
     if(cfg.shot==23)filmGate::spread(film.c,film.w,film.h,10.36f);
     if(climate::terraceView(cfg.shot)&&climate::garden.ready()&&!getenv("GARDEN_NEUTRAL"))
      filmGate::spread(film.c,film.w,film.h,11.72f);
+#ifdef GARDEN_DXR
+    double bloomStart=secs();
+#endif
     film.bloom();
+#ifdef GARDEN_DXR
+    rayPlan::frame.bloom+=secs()-bloomStart;
+#endif
    }
    film.write(stdout);
    resolve=secs()-finish;
@@ -301,5 +389,11 @@ inline void renderFrame(int index,int frame,int width){
  }
  cfg.N=samples;
  double end=secs();
+#ifdef GARDEN_DXR
+#ifdef GARDEN_MATERIAL_METER
+ materialMeter::report();
+#endif
+ rayPlan::frame.emit(end-begin,trace,lens,resolve);
+#endif
  fprintf(stderr,"shot %02d frame %d  %.2fs (trace %.3f dof %.3f post %.3f) [%.1f]\n",cfg.shot,frame,end-begin,trace,lens,resolve,end-startTime);
 }

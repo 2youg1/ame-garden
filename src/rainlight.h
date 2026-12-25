@@ -41,7 +41,7 @@ struct Volume {
         auto r = rayhit(p, d, 88.f, .006f);
         float fraction = 1.f;
         for (int k = 0; k < 4; k++) {
-            rtcIntersect1(rt.world, &r);
+            rt.intersectWorld(&r);
             if (r.hit.geomID == RTC_INVALID_GEOMETRY_ID)
                 return fraction;
             const Mesh& m = r.hit.instID[0] != RTC_INVALID_GEOMETRY_ID
@@ -82,7 +82,7 @@ struct Volume {
             // from the far side of a pillar to fill its contact shadow.
             for (V d : {X, -X, Y, -Y, Z, -Z}) {
                 auto r = rayhit(p, d, step * .53f, .00006f);
-                rtcIntersect1(rt.world, &r);
+                rt.intersectWorld(&r);
                 if (r.hit.geomID != RTC_INVALID_GEOMETRY_ID)
                     blocked++;
             }

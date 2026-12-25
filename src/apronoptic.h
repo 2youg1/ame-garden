@@ -96,18 +96,32 @@ inline V smooth(V p,V d,float foot,V n,float k,float &ruffle){
 namespace pathflow {
 // Trace through both interfaces of a sheet, across an interior bubble,
 // into the gravel, or through the plane outside the simulated square.
-inline V follow(V p,V d,V throughput,bool wet,int depth,float cone,float&range){
- if(throughput.hi()<.00263f)return O;
- V body(.0041f,.0161f,.0159f);
- if(depth>=8)return throughput*body;
+struct Segment {
+ float stop;
+ bool flat;
+};
+inline Segment limit(V p,V d,bool wet){
  float stop=wet?.22f:131.f;
  bool flat=false;
  if((wet?d.y:-d.y)>.00021f){
   float t=fringe.root(p,d,(cfg.waterLevel-p.y)/d.y);
   if(t>eps&&t<stop&&!over(p+d*t)&&poolRadius(p+d*t)<1.052f){stop=t;flat=true;}
  }
- auto hit=rayhit(p,d,stop,eps,3);
- bool ok=cast(hit);
+ return {stop,flat};
+}
+struct FirstHit {RTCRayHit hit;bool flat;};
+inline V follow(V p,V d,V throughput,bool wet,int depth,float cone,float&range,const FirstHit* ready=nullptr){
+ if(throughput.hi()<.00263f)return O;
+ V body(.0041f,.0161f,.0159f);
+ if(depth>=8)return throughput*body;
+ RTCRayHit hit;
+ bool flat,ok;
+ if(ready){
+  hit=ready->hit;flat=ready->flat;ok=hit.hit.geomID!=RTC_INVALID_GEOMETRY_ID;
+ }else{
+  auto bound=limit(p,d,wet);flat=bound.flat;
+  hit=rayhit(p,d,bound.stop,eps,3);ok=cast(hit);
+ }
  range=hit.ray.tfar;
  float l=range;
  V col,where=p+d*l,n;
@@ -184,6 +198,33 @@ inline V follow(V p,V d,V throughput,bool wet,int depth,float cone,float&range){
  col+=follow(where,reflect(d,n),throughput*r,wet,depth+1,broaden,reach);
  return col;
 }
+struct FirstPair {
+ V p,d,through,reflected;
+ float weight,z,cone,curvature,gleam;
+ bool bead;
+ V finish(float& focus,mirrorLens::Reflection& lobe,const FirstHit* liquid=nullptr,const FirstHit* air=nullptr)const{
+ float transmission=0,reach=0;
+ V wet=follow(p,through,V(1-weight),true,0,cone,transmission,liquid);
+ V sky=follow(p,reflected,V(weight),false,0,cone,reach,air);
+ float radius=2*curvature+79.f*min(1.f,gleam*11.f);
+ float mirror=min(2.f,reach)/(1+radius*min(2.f,reach));
+ float bottom=min(.014f,transmission)/dielectric::green;
+ float glint=sat(sky.lum()/max(.0003f,sky.lum()+wet.lum()));
+ if(mirrorLens::active()&&!bead&&curvature<171.f){
+  focus=z+bottom;
+  float radius=cam.coc((z+mirror)*dot(d,cam.dir));
+  lobe.light=sky;
+  lobe.weight=weight;
+  lobe.second=sq(radius)*lobe.weight;
+ }else focus=z+(bead?0:mix(bottom,min(.227f,mirror),glint*.391f));
+ if(plates::pass==plates::Mirror)return sky;
+ if(plates::pass==plates::Through)return wet;
+ return wet+sky;
+ }
+};
+#ifdef GARDEN_DXR
+inline thread_local FirstPair* pendingPair=nullptr;
+#endif
 inline V render(V p,V d,V n,float z,float &focus,mirrorLens::Reflection&lobe,float curvature,bool bead=false){
  float gleam=0;
  float foot=z/cam.focal;
@@ -195,22 +236,10 @@ inline V render(V p,V d,V n,float z,float &focus,mirrorLens::Reflection&lobe,flo
  }
  float cone=clamp(.736f/cam.focal+.192f*foot*curvature,.00085f,.081f);
  auto pair=dielectric::split(d,n,1.f/dielectric::green);
- float transmission=0,reach=0;
- V wet=follow(p,pair.through,V(1-pair.reflectivity),true,0,cone,transmission);
- V sky=follow(p,reflect(d,n),V(pair.reflectivity),false,0,cone,reach);
- float radius=2*curvature+79.f*min(1.f,gleam*11.f);
- float mirror=min(2.f,reach)/(1+radius*min(2.f,reach));
- float bottom=min(.014f,transmission)/dielectric::green;
- float glint=sat(sky.lum()/max(.0003f,sky.lum()+wet.lum()));
- if(mirrorLens::active()&&!bead&&curvature<171.f){
-  focus=z+bottom;
-  float radius=cam.coc((z+mirror)*dot(d,cam.dir));
-  lobe.light=sky;
-  lobe.weight=pair.reflectivity;
-  lobe.second=sq(radius)*lobe.weight;
- }else focus=z+(bead?0:mix(bottom,min(.227f,mirror),glint*.391f));
- if(plates::pass==plates::Mirror)return sky;
- if(plates::pass==plates::Through)return wet;
- return wet+sky;
+ FirstPair path{p,d,pair.through,reflect(d,n),pair.reflectivity,z,cone,curvature,gleam,bead};
+#ifdef GARDEN_DXR
+ if(pendingPair){*pendingPair=path;return O;}
+#endif
+ return path.finish(focus,lobe);
 }
 }

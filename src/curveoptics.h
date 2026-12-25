@@ -21,20 +21,21 @@ inline V transmitted(V p){
  float sun=ss(.19f,.81f,fb(p*2.2f+V(.04f*cfg.clock,0,0)));
  return mix(V(.0018f,.013f,.013f),V(.011f,.113f,.081f),sun)*(.57f+.82f*shade)+V(.0013f,.011f,.018f);
 }
-inline V trace(V p,V d,bool wet,V w,int depth,float cone,float *firstRange=nullptr){
+inline V trace(V p,V d,bool wet,V w,int depth,float cone,float *firstRange=nullptr,const RTCRayHit* first=nullptr,const V* firstTide=nullptr,const V* firstLamp=nullptr){
  if(w.hi()<.00183f)return O;
  constexpr float eps=.0000031f;
  if(depth>=10)return w*transmitted(p);
  auto hit=rayhit(p,d,wet?.292f:180.f,eps,3);
  bool ok;
- if(wet){castActor(hit);ok=hit.hit.geomID!=RTC_INVALID_GEOMETRY_ID;}
+ if(first){hit=*first;ok=hit.hit.geomID!=RTC_INVALID_GEOMETRY_ID;}
+ else if(wet){castActor(hit);ok=hit.hit.geomID!=RTC_INVALID_GEOMETRY_ID;}
  else ok=cast(hit);
  V c;
  float L=hit.ray.tfar;
  if(firstRange)*firstRange=L;
- if(!wet)c=w*reflectionLights::lamp(p,d,L,cone);
+ if(!wet)c=w*(firstLamp?*firstLamp:reflectionLights::lamp(p,d,L,cone));
  if(!ok){
-  if(wet)return transmitted(p+d*.091f)*w;
+  if(wet)return (firstTide?*firstTide:transmitted(p+d*.091f))*w;
   if(d.y<-.011f)return c+transmitted(p)*w;
   float var=sq(.00534f)+sq(cone);
   float sun=expf(-2.f*max(0.f,1.f-dot(d,cfg.sun))/var)*sq(.00534f)/var;
@@ -42,7 +43,7 @@ inline V trace(V p,V d,bool wet,V w,int depth,float cone,float *firstRange=nullp
  }
  if(wet){
   V T(expf(-3.52f*L),expf(-1.83f*L),expf(-1.41f*L));
-  c+=transmitted(p)*w*(V(1)-T);w*=T;
+  c+=(firstTide?*firstTide:transmitted(p))*w*(V(1)-T);w*=T;
  }
  Surf s(hit,p,d);
  if(s.k!=WATERLENS&&s.k!=JET&&s.k!=DEW&&s.k!=CROWN){

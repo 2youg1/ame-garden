@@ -63,10 +63,8 @@ inline Bands overhead(V d){
  float cloud=ss(.35f,.69f,fb3(d*3.1f));
  return {mix(blue,V(1.13f,1.26f,1.27f),.68f*cloud)*cfg.sky,cfg.lightColor*(.044f+.89f*arc+1.047f*pow4(arc))};
 }
-inline Bands fromSurface(const Surf&s,V v){
- Kind k=s.k;
- bool foliage=k==LEAF||k==ENVLEAF||k==ACER||k==SMALLLEAF||k==CANOPY||k==MAPLEBLADE||k==REED||k==FROND||k==GRASS||k==CLUSTER;
- V color=s.color;
+inline V rainAlbedo(Kind k,V color,bool& foliage){
+ foliage=k==LEAF||k==ENVLEAF||k==ACER||k==SMALLLEAF||k==CANOPY||k==MAPLEBLADE||k==REED||k==FROND||k==GRASS||k==CLUSTER;
  if(k==WOOD||k==POST||k==BAMBOO||k==HEARTWOOD||k==SEAT||k==ENDGRAIN)color=V(.259f,.159f,.076f);
  else if(k==BARK||k==TWIG||k==BRANCH)color=V(.117f,.069f,.041f);
  else if(k==VERDIGRIS)color=V(.092f,.199f,.175f);
@@ -75,7 +73,11 @@ inline Bands fromSurface(const Surf&s,V v){
  else if(k==QUARTZ)color=V(.312f,.324f,.291f);
  else if(k==DEW||k==GLASS||k==BEAD)color=V(.154f,.281f,.229f);
  if(foliage)color=mix(color,V(.067f,.239f,.045f),.183f);
- color=minc(maxc(color,V(.013f)),V(.83f));
+ return minc(maxc(color,V(.013f)),V(.83f));
+}
+inline Bands fromSurface(const Surf&s,V v){
+ bool foliage;
+ V color=rainAlbedo(s.k,s.color,foliage);
  auto a=air.get(s.p+s.n*.21f);
  float visibility=sat(.074f+.81f*a.open+.26f*a.leaf);
  float cosine=dot(s.n,cfg.sun);
@@ -91,7 +93,7 @@ inline Bands fromSurface(const Surf&s,V v){
 inline Bands trace(V p,V d,float&range,bool actors=false){
  float water=d.y<-.001f&&p.y>0?-p.y/d.y:999.f;
  auto ray=rayhit(p,d,min(39.f,water),.008f,1);
- rtcIntersect1(rt.world,&ray);
+ rt.intersectWorld(&ray);
  if(actors&&rt.actor)castActor(ray);
  range=ray.ray.tfar;
  if(ray.hit.geomID!=RTC_INVALID_GEOMETRY_ID){
@@ -102,7 +104,7 @@ inline Bands trace(V p,V d,float&range,bool actors=false){
   V q=p+d*water;
   V up=reflect(d,Y);
   auto bounce=rayhit(q,up,31.f,.004f,1);
-  rtcIntersect1(rt.world,&bounce);
+  rt.intersectWorld(&bounce);
   if(actors&&rt.actor)castActor(bounce);
   Bands reflected;
   if(bounce.hit.geomID!=RTC_INVALID_GEOMETRY_ID){

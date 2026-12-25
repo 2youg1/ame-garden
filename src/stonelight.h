@@ -195,9 +195,16 @@ inline V lit(const Surf& s, V d, float px, int depth, Balance* balance=nullptr) 
     if(depth==0 && r.finish.wet>.004f && !joint) {
         V bounce=reflect(d,r.coat);
         if(dot(bounce,s.n)>.01f) {
-            V echo=mirrorRay(p+s.n*.00031f,bounce,depth,shine);
+            V echo=shine;
             float spec=sorption::fresnel(sat(-dot(d,r.coat)),dielectric::green);
             float clear=ss(.248f,.058f,r.finish.glossRough);
+#ifdef GARDEN_DXR
+            if(cfg.shot==6&&s.echo&&!balance){
+                float weight=spec*(.38f+.62f*ao)*r.finish.wet*(.173f+.82f*clear);
+                *s.echo={p+s.n*.00031f,bounce,shine,weight,swept::time,0,0,false,true};
+            }else
+#endif
+            echo=mirrorRay(p+s.n*.00031f,bounce,depth,shine);
             gloss=mix(gloss,echo*(spec*(.38f+.62f*ao)),r.finish.wet*(.173f+.82f*clear));
         }
     }

@@ -28,6 +28,9 @@ inline Lookup floorSample(int id,V p,V d,float px,float scale){
     return point(p,k)*.388f+(point(p-major,k)+point(p+major,k))*.306f;
 }
 inline Grading strata(V p,V n,V d,float px,bool single,V facet) {
+#ifdef GARDEN_MATERIAL_METER
+    materialMeter::Scope meter(materialMeter::strata);
+#endif
     float cut=ss(.123f,-.31f,site.get(p).path);
     float ridge=fb(p.x*2.829f,p.z*2.203f);
     float sift=volume(p*29.47f);
@@ -103,6 +106,9 @@ inline float support(V p) {
 // quadrature samples the actual fractured shoulder, soil and litter.
 // Long sky / canopy paths are supplied separately by the daylight field.
 inline float diffuseAccess(V p,V n,float px,int depth){
+#ifdef GARDEN_MATERIAL_METER
+    materialMeter::Scope meter(materialMeter::access);
+#endif
     struct Lobe{
         V dirs[16];
         Lobe(){
@@ -120,7 +126,7 @@ inline float diffuseAccess(V p,V n,float px,int depth){
         V h=lobe.dirs[i];
         V d=x*h.x+n*h.y+z*h.z;
         auto ray=rayhit(p+n*.000041f,d,.044f,.000013f);
-        rtcIntersect1(rt.world,&ray);
+        rt.intersectWorld(&ray);
         if(ray.hit.geomID==RTC_INVALID_GEOMETRY_ID)continue;
         float range=ray.ray.tfar;
         float weight=ss(.044f,.003f,range);
@@ -179,6 +185,9 @@ inline V autumn(const Surf& s,V dir,float px,int depth){
     return body*(1-.651f*fres)+rim*(fres*mask*clear*access);
 }
 inline V ground(const Surf& s,V d,V previous,float footprint,int depth) {
+#ifdef GARDEN_MATERIAL_METER
+    materialMeter::Scope meter(materialMeter::ground);
+#endif
     if(!region(s.p))return previous;
     float amount=support(s.p);
     if(amount<.0001f)return previous;
@@ -228,7 +237,14 @@ inline V ground(const Surf& s,V d,V previous,float footprint,int depth) {
     float horizon=(.389f+.66f*ss(.037f,.77f,s.ao))*(1-.281f*basin);
     float access=plinth::shade(shrineFrame.local(p),px);
     float fine=ss(.0053f,.00089f,footprint);
-    float solid=fine>0?diffuseAccess(p,n,footprint,depth):1.f;
+    float solid=1;
+    if(fine>0){
+#ifdef GARDEN_DXR
+        if(!depth&&s.groundAO>=0)solid=s.groundAO;
+        else
+#endif
+        solid=diffuseAccess(p,n,footprint,depth);
+    }
     if(single){
         auto w=gardenpath::field.at(p.x,p.z,p.y);
         float base=ss(.00001f,max(.00073f,s.a*.367f),p.y-w.bed);
@@ -243,14 +259,24 @@ inline V ground(const Surf& s,V d,V previous,float footprint,int depth) {
     V sheen=climate::garden.incident*(.026f+.416f*bounce.lum())*(.29f+.71f*horizon);
     V ray=reflect(d,coat);
     if(depth==0&&film.wet>.031f&&dot(n,ray)>.003f){
-        V echo=mirrorRay(p+n*(single?.00019f:.00053f),ray,depth,sheen);
-        sheen=mix(sheen,minc(echo,V(4.3f)),(.22f+.75f*film.polished)*film.wet);
+        V origin=p+n*(single?.00019f:.00053f);
+        float mixWeight=(.22f+.75f*film.polished)*film.wet;
+#ifdef GARDEN_DXR
+        if(s.echo){
+            float weight=amount*access*F*mask*(.789f-.364f*film.rough())*mixWeight;
+            *s.echo={origin,ray,sheen,weight,swept::time};
+        }else
+#endif
+        {
+            V echo=mirrorRay(origin,ray,depth,sheen);
+            sheen=mix(sheen,minc(echo,V(4.3f)),mixWeight);
+        }
     }
     V gloss=sheen*(F*mask*(.789f-.364f*film.rough()));
     V total=(body+gloss)*access;
     return mix(previous,total,amount);
 }
-inline V pool(const Surf& s,V d,V old,V slope,float px,int depth) {
+inline V pool(const Surf& s,V d,V old,V slope,float px,int depth,bool* covered=nullptr) {
     if(!region(s.p))return old;
     float amount=support(s.p);
     if(amount<.0001f)return old;
@@ -264,7 +290,7 @@ inline V pool(const Surf& s,V d,V old,V slope,float px,int depth) {
     if(crossing.reflectivity>=.99999f)return old;
     V refracted=crossing.through;
     auto trace=rayhit(p,refracted,.137f,.000074f);
-    rtcIntersect1(rt.world,&trace);
+    rt.intersectWorld(&trace);
     V at=p+refracted*trace.ray.tfar;
     V n=Y,id;
     bool single=false;
@@ -288,9 +314,17 @@ inline V pool(const Surf& s,V d,V old,V slope,float px,int depth) {
     float access=single?1.f:ballast::stamps.aperture(at,px);
     V bottom=(haze+(pigment*(scatter*access)-haze)*through)*light;
     V ray=reflect(d,cap);
-    V echo=mirrorRay(p+Y*.00019f,ray,depth,light*.176f);
+    if(covered)*covered=true;
+    V echo=light*.176f;
     float mu=sat(-dot(d,cap));
     float fres=crossing.reflectivity*courtyard::masking(mu,.022f);
+#ifdef GARDEN_DXR
+    if(groundEcho::terraceEcho&&!depth&&s.echo){
+        *s.echo={p+Y*.00019f,ray,echo,amount*fres,swept::time};
+        s.echo->finish=groundEcho::Request::Finish::Pool;
+    }else
+#endif
+    echo=mirrorRay(p+Y*.00019f,ray,depth,echo);
     V gleam=minc(echo,V(5.f));
     V rim=V(.327f,.466f,.519f)*(.042f+.12f*ss(.21f,.067f,mu));
     V splash=V(.71f,.93f,1.04f)*slope.y*(.437f+.427f*light.lum());

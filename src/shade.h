@@ -66,7 +66,13 @@ inline V leafColor(const Surf&s,V d,V n,float ao,float sun){
  }
  return base+gloss*cfg.rim;
 }
+#ifdef GARDEN_MATERIAL_METER
+#include "material_meter.h"
+#endif
 inline V shadeSurface(const Surf&s,V d,float dist,int depth){
+#ifdef GARDEN_MATERIAL_METER
+ materialMeter::Scope materialScope(int(s.k));
+#endif
  if(s.k>=CHITIN&&s.k<=SWORD)return cuticle(s,d,dist);
  if(s.k==COROLLA||s.k==FILAMENT||s.k==CALYX||s.k==TRICHOME)return azaleaLight(s,d,dist);
  if(winter())return winterSurface(s,d,dist,depth);
@@ -268,8 +274,39 @@ inline V shadeSurface(const Surf&s,V d,float dist,int depth){
  }
  return surfaceGarden(s,d,dist,depth);
 }
-inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflection *through=nullptr){
- float light=0;V n=lakeNormal(p,d,dist/cam.focal,light);
+#ifdef GARDEN_DXR
+#include "frame_dxr.h"
+namespace momiji {
+struct CachedPond {mirrorLens::Reflection through;float focus;};
+inline thread_local const CachedPond* cached=nullptr;
+inline thread_local const Paint* colors=nullptr;
+}
+#endif
+inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflection *through=nullptr
+#ifdef GARDEN_DXR
+ ,const frameDX::Water* prepared=nullptr
+#endif
+ ){
+#ifdef GARDEN_MATERIAL_METER
+ materialMeter::Scope waterScope(materialMeter::pond);
+#endif
+ float light=0;V n,refl,origin;float energy=1.f;
+#ifdef GARDEN_DXR
+ if(prepared&&momiji::cached&&frameDX::current&&frameDX::current->water>=0){
+  int id=frameDX::current->water;
+  const auto& q=momiji::cached[id];
+  if(q.focus>0){
+   focusZ=q.focus;
+   if(through)*through=q.through;
+   return momiji::colors[id].color;
+  }
+ }
+ if(prepared){
+  light=prepared->light;n=prepared->normal;refl=prepared->refl;origin=prepared->origin;
+ }else
+#endif
+ {
+ n=lakeNormal(p,d,dist/cam.focal,light);
  if(pondRay::active())return pondRay::transport(p,d,wave,dist,focusZ,0);
  if(wave.y<.9999999f)n=(wave+n-Y).unit();
  V meniscus;
@@ -282,9 +319,8 @@ inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflec
  }
  if(plates::pass==plates::Surface)return V(.21f+3.9f*n.x,light*2.91f,.21f+3.9f*n.z);
  if(plates::pass==plates::Sunlight&&caustics.width)return V(caustics.at(p-Y*.27f).x*.43f);
- V refl=reflect(d,n);
- V origin=p+Y*(.00008f+meniscus.y);
- float energy=1.f;
+ refl=reflect(d,n);
+ origin=p+Y*(.00008f+meniscus.y);
  if(cfg.heroDrop&&cfg.age>-.003f&&rt.actor&&(p-cfg.impact).len2()<.021f){
   // At the edge of a depression the reflected ray can hit another
   // wave before it reaches the trees. Trace that second surface too.
@@ -302,10 +338,32 @@ inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflec
   }
  }
  refl.y=max(.012f,refl.y);
+ }
  RTCRayHit q=rayhit(origin,refl,180.f);
  V env;
- if(cast(q)){
+#ifdef GARDEN_DXR
+ bool gpuMaterial=prepared&&frameDX::prelit(prepared->hit.instance)&&
+              prepared->hit.distance>=q.ray.tnear&&prepared->hit.distance<=q.ray.tfar;
+ if(gpuMaterial){
+  q.ray.tfar=prepared->hit.distance;
+  if(rt.actor&&!gpuBake::liveMirror)castActor(q);
+ }
+ if(gpuMaterial&&q.hit.geomID==RTC_INVALID_GEOMETRY_ID){
+  const auto& h=prepared->hit;
+  float blue;memcpy(&blue,&h.prim,4);
+  env=fog(V(h.u,h.v,blue),refl,h.distance,origin+refl*h.distance);
+  focusZ+=cfg.waterDOF*min(h.distance,16.f)*ss(.8f,0.f,light);
+ }else
+#endif
+ if(
+#ifdef GARDEN_DXR
+    gpuMaterial?true:prepared?frameDX::resolve(q,prepared->hit):
+#endif
+    cast(q)){
   Surf s(q,origin,refl);
+#ifdef GARDEN_DXR
+  if(prepared)frameDX::attachRock(s,prepared->hit);
+#endif
   env=shadeSurface(s,refl,q.ray.tfar,1);
   env=fog(env,refl,q.ray.tfar,s.p);
   if(cfg.acer)env=gladeLight(env,refl,s.p,q.ray.tfar);
@@ -315,23 +373,41 @@ inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflec
   env=sky(refl,p);
   focusZ+=cfg.waterDOF*9.f*ss(.8f,0.f,light);
  }
+#ifdef GARDEN_DXR
+ if(prepared&&frameDX::rippleHits&&frameDX::waterColorReady){
+    _Float16 base[4];
+    static_assert(sizeof(base)==8);
+    memcpy(base,frameDX::rippleHits[frameDX::current->water].tint,8);
+    if(momiji::wide()){
+        float glints[4]={float(base[0]),float(base[1]),float(base[2]),float(base[3])};
+        return momiji::pond(p,d,n,refl,dist,focusZ,light,env,q.ray.tfar,through,glints);
+    }
+    return V(float(base[0]),float(base[1]),float(base[2]))+env*float(base[3]);
+ }
+#endif
  if(momiji::wide())return momiji::pond(p,d,n,refl,dist,focusZ,light,env,q.ray.tfar,through);
  if(cfg.shot==10){
   float width=clamp(2.73f/cam.focal,.0019f,.017f);
   env+=reflectionLights::lamp(origin,refl,q.ray.tfar,width);
  }
+ const float* masks=nullptr;
+ float bedDepth=0;
+#ifdef GARDEN_DXR
+ if(prepared)bedDepth=prepared->bedDepth;
+ if(prepared&&prepared->detailed)masks=prepared->detail;
+#endif
  env=env*energy+V(.015f,.074f,.053f)*(1-energy);
  float x=p.x,z=p.z;
  float fres=pow5(sat(1+dot(d,n)));
  float blend=(.36f+.52f*fres)*cfg.reflectance;
  if(plates::pass==plates::Mirror)return env;
- if(cfg.fish)return transmittedPond(p,d,n,env,blend,light,focusZ,dist);
+ if(cfg.fish)return transmittedPond(p,d,n,env,blend,light,focusZ,dist,masks,bedDepth);
  if(cfg.shot==19){
   float k=ss(-.41f,.31f,d.x);
-  float patch=ss(.13f,.72f,fb3(p*.924f)+.38f*(nn(p*3.78f)-.53f));
-  float sparkle=ss(.73f,.947f,nn(p.x*69.4f+.33f*cfg.clock,p.z*83.47f-.58f*cfg.clock));
-  float glint=ss(.41f,.86f,fb3(p*2.74f)+.14f*(nn(p*11.f)-.41f));
-  float stripe=ss(.13f,.91f,nn(p.x*6.27f-.19f*cfg.clock,p.z*7.22f+.13f*cfg.clock));
+  float patch=masks?masks[0]:ss(.13f,.72f,fb3(p*.924f)+.38f*(nn(p*3.78f)-.53f));
+  float sparkle=masks?masks[1]:ss(.73f,.947f,nn(p.x*69.4f+.33f*cfg.clock,p.z*83.47f-.58f*cfg.clock));
+  float glint=masks?masks[2]:ss(.41f,.86f,fb3(p*2.74f)+.14f*(nn(p*11.f)-.41f));
+  float stripe=masks?masks[3]:ss(.13f,.91f,nn(p.x*6.27f-.19f*cfg.clock,p.z*7.22f+.13f*cfg.clock));
   V cap=V(.917f,1.03f,.748f);
   env=mix(env,cap*sqrtf(env.lum()*.41f+.23f),ss(1.34f,2.91f,env.lum()));
   env*=mix(V(.39f,.617f,.71f),V(.641f,.796f,.651f),patch);
@@ -352,12 +428,16 @@ inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflec
   env+=V(.83f,1.19f,.91f)*leak*soft*point*ss(.08f,.83f,light)*4.f;
   blend=.263f+.38f*fres;
  }
- V body=mix(cfg.tint,cfg.shallow,ss(.32f,.82f,fb(x*.75f,z*.87f)));
- float sun=fastSun(p);
+#ifdef GARDEN_DXR
+ if(prepared&&prepared->bed>=0&&frameDX::bedColors&&cfg.shot==21&&plates::pass==plates::Film)
+    return mix(frameDX::bedColors[prepared->bed],env,prepared->fresnel);
+#endif
+ V body=mix(cfg.tint,cfg.shallow,ss(.32f,.82f,masks&&cfg.shot!=19?masks[2]:fb(x*.75f,z*.87f)));
+ float sun=cfg.shot==23&&masks&&masks[1]>=0?masks[1]:fastSun(p);
  body*=.31f+.65f*sun;
  if(spillway::active()){
   V q=bridgeFrame.local(p);
-  float chance=ss(.18f,.91f,fb3(p*2.2f)+.12f*(nn(p*6.89f)-.5f));
+  float chance=masks?masks[0]:ss(.18f,.91f,fb3(p*2.2f)+.12f*(nn(p*6.89f)-.5f));
   float air=ss(.051f,-2.39f,q.z);
   V shallows=mix(V(.0028f,.023f,.028f),V(.016f,.136f,.097f),chance);
   body=shallows*(.61f+.583f*air+.686f*sun);
@@ -369,7 +449,7 @@ inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflec
  if(cfg.shot==20){
   // Short absorption path over the submerged stones. The reflection
   // retains the reflected sky and canopy, even near normal incidence.
-  float shoal=ss(.21f,.714f,fb3(p*.473f)+.133f*(nn(p*4.39f)-.49f));
+  float shoal=masks?masks[0]:ss(.21f,.714f,fb3(p*.473f)+.133f*(nn(p*4.39f)-.49f));
   V undertone=mix(V(.011f,.038f,.043f),V(.051f,.112f,.076f),shoal);
   body=mix(body,undertone*(.53f+.79f*sun),.46f);
   blend=.343f+.368f*fres;
@@ -378,8 +458,8 @@ inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflec
  V col=mix(body,env,blend);
  if(cfg.shot==8){
   float band=ss(-20.7f,-17.1f,z)*ss(-8.4f,-12.654f,z);
-  float patch=ss(.24f,.85f,fb(x*.42f+.125f*cfg.t,z*1.04f)+.087f*(nn(p*3.61f)-.5f));
-  float ripple=ss(.18f,.77f,nn(p.x*6.413f-.66f*cfg.t,p.z*12.8f+.393f*cfg.t));
+  float patch=masks?masks[0]:ss(.24f,.85f,fb(x*.42f+.125f*cfg.t,z*1.04f)+.087f*(nn(p*3.61f)-.5f));
+  float ripple=masks?masks[1]:ss(.18f,.77f,nn(p.x*6.413f-.66f*cfg.t,p.z*12.8f+.393f*cfg.t));
   float glow=band*patch*(.36f+.79f*ripple);
   col*=V(.72f,.826f,.81f);
   col+=V(.008f,.042f,.055f)*band;
@@ -407,7 +487,7 @@ inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflec
   return mix(cold,reflection,.41f+.27f*fres)+V(.013f,.029f,.041f)*ss(.051f,.37f,light);
  }
  if(cfg.acer){
-  col=dewPond(col,p,d,refl,dist,light);
+  col=dewPond(col,p,d,refl,dist,light,masks);
   if(cfg.heroDrop){
    float shadow=ss(.016f,.17f,(p-cfg.impact).z);
    float strip=ss(.11f,-.069f,(p-cfg.impact).x);
@@ -426,7 +506,7 @@ inline V waterColor(V p,V d,float dist,float &focusZ,V wave=Y,mirrorLens::Reflec
    if(light>.001f)focusZ=mix(focusZ,cam.focus,ss(.01f,.21f,light));
   }
  }
- float shimmer=(.03f+.97f*ss(.34f,.85f,nn(p*84+cfg.clock*.5f)));
+ float shimmer=masks&&cfg.shot!=19?masks[3]:(.03f+.97f*ss(.34f,.85f,nn(p*84+cfg.clock*.5f)));
  col+=V(.84f,1.f,.93f)*cfg.glints*light*(.091f+2.68f*shimmer);
  return col;
 }
@@ -438,6 +518,9 @@ inline Sample primary(V d,const Camera &eye,float clip=.00005f,bool preserveSeat
  if(wake::active())t=wake::film.root(o,d,t);
  if(t<=max(.0001f,clip)||t>180.f)t=1e4f;
  if(cfg.puddle&&t<1e4f&&poolRadius(o+d*t)>1.056f)t=1e4f;
+#ifdef GARDEN_MATERIAL_METER
+ materialMeter::Scope primaryMeter(materialMeter::primary);
+#endif
  bool disk=cfg.heroDrop&&cfg.age>-.009f&&t<100.f&&(o+d*t-cfg.impact).flat().len2()<.0349f;
  if(cfg.shot==2&&cfg.heroDrop&&cfg.age>=-.005f)disk=true;
  bool path=pathflow::active();
@@ -458,7 +541,27 @@ inline Sample primary(V d,const Camera &eye,float clip=.00005f,bool preserveSeat
     auto near=rayhit(o,d,clip,.00005f,8);
     if(cast(near)){r=near;surface=true;}
  }
- if(!surface)surface=cast(r);
+#ifdef GARDEN_DXR
+ if(!surface&&frameDX::current&&frameDX::prelit(frameDX::current->hit.instance)){
+    const auto& h=frameDX::current->hit;
+    if(h.distance>=r.ray.tnear&&h.distance<=r.ray.tfar){
+        r.ray.tfar=h.distance;
+        if(rt.actor&&!gpuBake::liveCamera)castActor(r);
+        if(r.hit.geomID==RTC_INVALID_GEOMETRY_ID){
+            float blue;memcpy(&blue,&h.prim,4);
+            float depth=h.distance*dot(d,eye.dir);
+            V lit(h.u,h.v,blue);
+            return {frameDX::current->fogged?lit:fog(lit,d,h.distance,o+d*h.distance),depth,depth,film};
+        }
+        surface=true;
+    }
+ }
+#endif
+ if(!surface)surface=
+#ifdef GARDEN_DXR
+    frameDX::current?frameDX::resolve(r,frameDX::current->hit):
+#endif
+    cast(r);
  if(cfg.shot==19){
   for(int i=0;i<8&&surface;i++){
    Surf s(r,o,d);
@@ -471,7 +574,22 @@ inline Sample primary(V d,const Camera &eye,float clip=.00005f,bool preserveSeat
  }
  if(surface){
   Surf s(r,o,d);z=focus=r.ray.tfar;p=s.p;
+#ifdef GARDEN_DXR
+  if(frameDX::current){
+   frameDX::attachRock(s,frameDX::current->hit);
+   if(s.k==COROLLA&&r.hit.geomID==5&&s.landFace==elastic::flower.start+frameDX::current->hit.prim)
+       s.petal=frameDX::current->petal;
+   if(s.landFace==frameDX::current->hit.prim){
+       s.groundAO=frameDX::current->groundAO;
+       s.tileGrain=frameDX::current->tileGrain;
+       s.patternBits=frameDX::current->patternBits;
+   }
+  }
+#endif
   bead=s.k==DEW;
+#ifdef GARDEN_MATERIAL_METER
+  materialMeter::Scope opticalMeter(materialMeter::transmission);
+#endif
   if(path&&(s.k==WATERLENS||(s.k==DEW&&s.a>.7f))){
    float curvature=bead?1.f/max(.000071f,s.b):s.ao;
    c=pathflow::render(p,d,s.n,z,focus,spec,curvature,bead);
@@ -501,16 +619,51 @@ inline Sample primary(V d,const Camera &eye,float clip=.00005f,bool preserveSeat
     c*=1-.39f*ss(-.021f,-.13f,s.u);
    }
   }else{
+#ifdef GARDEN_DXR
+   s.echo=groundEcho::pending;
+#endif
    c=shadeSurface(s,d,z);if(cfg.acer)c=gladeLight(c,d,p,z);
    if(cfg.acer&&(cfg.shot==0||cfg.shot==23)&&p.y<.023f&&z<1.14f)focus=mix(z,cam.focus,.975f);
   }
  }else if(t<1e4f){
+#ifdef GARDEN_MATERIAL_METER
+  materialMeter::Scope transmitMeter(materialMeter::transmission);
+#endif
   p=o+d*t;
   if(path){
    auto wave=pathflow::fringe.at(p);
    c=pathflow::render(p,d,wave.normal(),t,focus,spec,wave.curvature);
-  }else c=cfg.puddle?shallowLight(p,d,t,focus):waterColor(p,d,t,focus,Y,&spec);
- }else return {sky(d),1e4f,1e4f,film};
+  }else {
+#ifdef GARDEN_DXR
+      frameDX::Water local;
+#endif
+      c=cfg.puddle?shallowLight(p,d,t,focus):waterColor(p,d,t,focus,Y,&spec
+#ifdef GARDEN_DXR
+      ,frameDX::waterAt(local,p,d)
+#endif
+      );
+  }
+ }else{
+#ifdef GARDEN_MATERIAL_METER
+  materialMeter::Scope skyMeter(materialMeter::miss);
+#endif
+  return {sky(d),1e4f,1e4f,film};
+ }
+#ifdef GARDEN_MATERIAL_METER
+ materialMeter::Scope fogMeter(materialMeter::atmosphere);
+#endif
  float f=dot(d,eye.dir);
+#ifdef GARDEN_DXR
+ if((pathflow::pendingPair&&pathflow::pendingPair->z>0)||(pondRay::pending&&pondRay::pending->path>0))return {O,z*f,focus*f,film,bead,spec};
+ // A nearer CPU hit has a different air path. Do not reuse the integral.
+ if(surface&&frameDX::current&&frameDX::current->spray&&z==frameDX::current->hit.distance)
+    return {fog(c,d,z,p,nullptr,frameDX::current->spray),z*f,focus*f,film,bead,spec};
+ if(auto* e=groundEcho::pending;e&&e->weight>0){
+  float transmission;
+  V result=fog(c,d,z,p,&transmission);
+  e->weight*=transmission;
+  return {result,z*f,focus*f,film,bead,spec};
+ }
+#endif
  return {fog(c,d,z,p),z*f,focus*f,film,bead,spec};
 }

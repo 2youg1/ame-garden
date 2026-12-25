@@ -33,13 +33,13 @@ inline V gladeLight(V c,V d,V p,float dist){
  }
  return mix(c,field,far*facing);
 }
-inline V dewPond(V col,V p,V d,V r,float dist,float light){
+inline V dewPond(V col,V p,V d,V r,float dist,float light,const float* masks=nullptr){
  if(!cfg.acer)return col;
  V local=p-cfg.bough;float t=cfg.clock;
  float x=local.x,z=local.z;
  float shadow=ss(.136f,-.34f,r.x);
  float sunspot=expf(-sq((r.x+.288f)*8.3f))+.034f;
- float g=fb(x*4.12f+.51f*t,z*4.35f-t*.22f);
+ float g=cfg.shot==23&&masks?masks[0]:fb(x*4.12f+.51f*t,z*4.35f-t*.22f);
  if(cfg.shot==23){
   // A broken reflection of the actual sun. Convolve the solar disc with
   // two slope populations instead of animating independent gold flecks.

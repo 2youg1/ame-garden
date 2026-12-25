@@ -1,3 +1,13 @@
+# Ame Garden DXR · Build 205
+
+**非官方源码预览** · 基于 [2youg1/ame-garden](https://github.com/2youg1/ame-garden) 的 Windows DXR 混合渲染与 Blender 2.5.0 插件。保留原作者的场景和运镜，新增按镜头选择的 GPU 路径、独立植被预览和可编辑相机副本。下面的原版介绍和图像来自上游。
+
+[构建与安装 / Build guide](docs/dxr/build.md) · [技术路线与限制 / Design](docs/dxr/design.md) · [720p 抽测](docs/dxr/comparison.md) · [1080p 连续帧](docs/dxr/sequence.md)
+
+Unofficial source preview for Windows. Build 205 pairs the original C++ renderer with optional DXR paths and a Blender 5.3 add-on. Tested locally on a Radeon RX 6800 XT. NVIDIA hardware is untested. No binaries, generated Blender scene or finished film are included. The upstream README follows.
+
+---
+
 # 青時雨 · Aoshigure
 
 **跟着一滴水，走过新宿御苑的梅雨和初雪。**

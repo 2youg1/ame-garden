@@ -40,7 +40,7 @@ inline float shelter(V p, V n, uint seed, int count) {
         if (cover <= 0)
             continue;
         auto q = rayhit(p + n * .00117f, v, 36.f, .0024f);
-        rtcIntersect1(rt.world, &q);
+        rt.intersectWorld(&q);
         if (q.hit.geomID == RTC_INVALID_GEOMETRY_ID) {
             light += cover;
             continue;

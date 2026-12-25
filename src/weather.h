@@ -169,9 +169,89 @@ inline void photoline(Film&f,V a,V b,float r,V col,float power,float maxBlur=14,
   }
  }
 }
-inline void rain(Film&film){
+#ifdef GARDEN_DXR
+#include "rain_image.h"
+#endif
+inline void rain(Film&film,bool retry=false){
  if(cfg.rainVis<=0)return;
  if(throughfall::active()){throughfall::expose(film);return;}
+ // Shading is independent. Capture even the shutter strips and composite
+ // in the original order so overlapping drops retain their original opacity.
+ struct Drop { V a,b; float radius,time,duration,gain; uint seed; };
+ vector<Drop> batch;
+ rainfall::ProbeBatch spill;
+ bool probe=false;
+ const char* mode=getenv("GARDEN_MODE");
+ const bool parallel=mode&&string(mode)!="original"&&cfg.shot!=7&&!getenv("GARDEN_SERIAL_RAIN");
+#ifdef GARDEN_DXR
+ bool gpu=!retry&&parallel&&gpuBake::ready&&dxr::canRain()&&
+    (cfg.shot==0||cfg.shot==17||cfg.shot==23||showerLens::wideShower())&&
+    cfg.quality==0&&film.w>=480&&film.w<=1920&&getenv("GARDEN_EFFICIENCY")&&
+    !getenv("GARDEN_CAMERA")&&rainfall::physical&&showerLens::active()&&plates::pass==plates::Film;
+ probe=cfg.shot==14&&spillway::active()&&rainglass::active&&rainfall::physical&&
+     !cfg.quality&&!retry&&gpuBake::ready&&rayPlan::frame.primary&&dxr::canSpillDrop()&&
+     dxr::canRainLight()&&!getenv("GARDEN_CPU_RAIN")&&!getenv("GARDEN_CPU_RAIN_PATHS")&&
+     !getenv("GARDEN_CPU_RAIN_LIGHT")&&plates::pass==plates::Film&&!getenv("GARDEN_CAMERA");
+ rainImage::Tiles tiles(gpu?film.w:0,gpu?film.h:0);
+ rainImage::SegmentQueue strips;
+ const bool segmentMode=gpu&&showerLens::wideShower()&&dxr::canDropSegments()&&dxr::canDropLight()&&
+    !getenv("GARDEN_CPU_RAIN_PATHS")&&!getenv("GARDEN_CPU_RAIN_LIGHT")&&dxr::canRainLight()&&
+    rayPlan::frame.primary&&gpuBake::liveCamera&&!gpuBake::underCamera&&!live.moving&&!rt.splitCrown;
+#endif
+ size_t rainPaths=0,dropSamples=0;
+ auto flush=[&](){
+  if(batch.empty())return;
+  struct Impression{showerLens::Capture image;};
+  vector<Impression> images(batch.size());
+#ifdef GARDEN_DXR
+  if(gpu&&tiles.overflow){batch.clear();return;}
+  bool defer=gpu&&showerLens::wideShower()&&rayPlan::frame.primary&&
+      !getenv("GARDEN_CPU_RAIN_PATHS")&&!getenv("GARDEN_CPU_RAIN_LIGHT")&&dxr::canRainLight();
+#endif
+  #pragma omp parallel for schedule(dynamic,2)
+  for(int i=0;i<int(batch.size());i++){
+   const auto& d=batch[i];
+#ifdef GARDEN_DXR
+   images[i].image.gpu=gpu;images[i].image.defer=defer;
+   images[i].image.segments=segmentMode;
+   images[i].image.drops=defer&&dxr::canDropLight();
+#endif
+   showerLens::record(film,d.a,d.b,d.radius,d.time,d.duration,d.seed,d.gain,0,&images[i].image);
+#ifdef GARDEN_DXR
+   if(images[i].image.overflow){
+    auto& image=images[i].image;
+    image=showerLens::Capture{};image.gpu=true;
+    showerLens::record(film,d.a,d.b,d.radius,d.time,d.duration,d.seed,d.gain,0,&image);
+   }
+#endif
+  }
+#ifdef GARDEN_DXR
+  if(gpu){
+   if(segmentMode){
+    for(auto& m:images)strips.append(tiles,m.image);
+    batch.clear();
+    return;
+   }
+   if(defer){
+    vector<size_t> offsets(images.size()+1);
+    for(size_t i=0;i<images.size();++i)offsets[i+1]=offsets[i]+images[i].image.paths.size();
+    if(offsets.back()){
+     try{
+      if(!rainLightDX::shade(images,offsets))tiles.overflow=true;
+      else if(dxr::canDropLight())dropSamples+=offsets.back();
+      else rainPaths+=offsets.back();
+     }catch(const std::exception& e){gpuBake::fail(e);tiles.overflow=true;}
+    }
+   }
+   for(auto& m:images)tiles.append(m.image.points);
+   batch.clear();
+   return;
+  }
+#endif
+  for(size_t i=0;i<images.size();++i)
+   if(images[i].image.sensor)images[i].image.sensor->integrate(film,images[i].image.depth,batch[i].radius);
+  batch.clear();
+ };
  for(const Impact&h:rip.hits){
   if(!h.precipitation||h.t-h.intercept>=cfg.shutter*.5f)continue;
   V p=h.at(),vel=rainVelocity(h.seed,h.s,p,h.t);
@@ -186,10 +266,19 @@ inline void rain(Film&film){
    float gain=cfg.rainVis*vis*ss(48.f,19.f,z)*cloud;
    float duration=min(cfg.shutter,.5f*cfg.shutter+h.intercept-h.t);
    if(showerLens::active()){
+    if(parallel){
+     batch.push_back({a,b,.00112f*h.s,h.t-.5f*cfg.shutter,duration,gain,h.seed});
+     size_t limit=showerLens::wideShower()?128:512;
+#ifdef GARDEN_DXR
+     if(gpu&&showerLens::wideShower())limit=2048;
+#endif
+     if(batch.size()>=limit)flush();
+     continue;
+    }
     showerLens::record(film,a,b,.00112f*h.s,h.t-.5f*cfg.shutter,duration,h.seed,gain);
     continue;
    }
-   rainfall::trace(film,a,b,.00112f*h.s,h.t-.5f*cfg.shutter,duration,h.seed,gain);
+   rainfall::trace(film,a,b,.00112f*h.s,h.t-.5f*cfg.shutter,duration,h.seed,gain,probe?&spill:nullptr);
    continue;
   }
   float width=.00075f*h.s;
@@ -215,4 +304,39 @@ inline void rain(Film&film){
   col+=V(.87f,.68f,.49f)*lit*.41f;
   photoline(film,a,b,width,col*cfg.exp,gain,6.2f);
  }
+ flush();
+#ifdef GARDEN_DXR
+ if(probe&&!spill.visible.empty()){
+  double begin=secs();
+  vector<V> energy;
+  bool ok=false;
+  try{
+   ok=spill.queries.size()<=2000000&&rainLightDX::dispatch(spill.queries,energy,false);
+  }catch(const std::exception& e){gpuBake::fail(e);}
+  if(!ok)fprintf(stderr,"SpillDrop fallback=cpu\n");
+  double shaded=secs();
+  // Composite in authored order. Nothing touches Film before validation.
+  for(size_t k=0;k<spill.visible.size();k++){
+   const auto& a=spill.visible[k];
+   rainfall::trace(film,a.a,a.b,a.radius,a.time,a.duration,a.seed,a.density,nullptr,ok?&energy[k]:nullptr);
+  }
+  if(getenv("GARDEN_METER"))
+   fprintf(stderr,"AG_SPILL_DROP_V1 drops=%zu probes=%zu gpu=%d shade=%.6f compose=%.6f\n",
+           spill.visible.size(),spill.samples,int(ok),shaded-begin,secs()-shaded);
+ }
+ if(segmentMode){
+  strips.flush(tiles);
+  dropSamples=strips.samples;
+  if(getenv("GARDEN_METER"))
+   fprintf(stderr,"AG_SEGMENT_V1 segments=%zu dispatches=%zu samples=%zu\n",strips.total,strips.submits,strips.samples);
+ }
+ if(gpu&&!tiles.resolve(film)){
+  fprintf(stderr,"AG_RAIN_V1 fallback=cpu\n");
+  rain(film,true);
+ }else if(dropSamples&&getenv("GARDEN_METER")){
+  fprintf(stderr,"AG_DROP_V1 samples=%zu\n",dropSamples);
+ }else if(rainPaths&&getenv("GARDEN_METER")){
+  fprintf(stderr,"AG_RAIN_PATH_V1 paths=%zu rain_lit=%zu\n",rainPaths,rainPaths);
+ }
+#endif
 }

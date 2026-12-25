@@ -179,8 +179,13 @@ def scatter_module(bundle, layer, species):
     obj['Triangles per specimen']=len(layer.faces)
     mod=obj.modifiers.new('Instance on points','NODES')
     mod.node_group=tree
-    mod[src]=species
-    mod[stride]=18 if target=='Canopy' else 7 if len(poses)>600 else 4
+    interval=18 if target=='Canopy' else 7 if len(poses)>600 else 4
+    if hasattr(mod,'properties') and hasattr(mod.properties,'inputs'):
+        getattr(mod.properties.inputs,src).value=species
+        getattr(mod.properties.inputs,stride).value=interval
+    else:
+        mod[src]=species
+        mod[stride]=interval
     return obj
 
 def align_faces(module):
@@ -225,7 +230,10 @@ def mesh_module(module, surface, bundle, breeze, custom_normals=True):
         wind=obj.shape_key_add(name='Breeze',from_mix=False)
         wind.data.foreach_set('co',as_buffer(xyz(module.q)-pivot))
         wind.value=.5
-        me.shape_keys.animation_data_create().action=breeze
+        data=me.shape_keys.animation_data_create()
+        data.action=breeze
+        if not hasattr(breeze,'fcurves'):
+            data.action_slot=breeze.slots[0]
     if module.is_instanced:
         return scatter_module(bundle,module,obj)
     return obj

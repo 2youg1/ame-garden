@@ -1,5 +1,8 @@
 #pragma once
 #include "light.h"
+#ifdef GARDEN_MATERIAL_METER
+#include "material_meter.h"
+#endif
 #include "water.h"
 #include "waterlights.h"
 #include "waterbounce.h"
@@ -7,6 +10,9 @@
 #include "undercanopy.h"
 inline V shadeSurface(const Surf&s,V d,float dist,int depth=0);
 inline V mirrorRay(V p,V d,int depth,V fallback=V(.12f,.23f,.29f)){
+ #ifdef GARDEN_MATERIAL_METER
+ materialMeter::Scope meter(materialMeter::mirror);
+ #endif
  if(depth>1)return fallback;
  RTCRayHit r=rayhit(p,d,165.f,.00022f);
  if(cast(r)){
@@ -51,6 +57,11 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
       return hinoki::lit(*piece,s,d,dist/cam.focal,depth);
  if(climate::terraceView(cfg.shot)&&climate::garden.ready() && quarry::valid(s))
      return quarry::lit(s,d,px,depth);
+#ifdef GARDEN_DXR
+ // Full coverage cancels the generic soil layer including its mirror ray.
+ if(groundEcho::terraceEcho&&(s.k==EARTH||s.k==GRIT)&&promenade::region(p)&&promenade::support(p)==1.f)
+    return promenade::ground(s,d,O,dist/cam.focal,depth)+V(.0009f,.0017f,.0034f)*(.48f+ao);
+#endif
  bool house=timber||s.k==TILE||s.k==CAST||s.k==VERDIGRIS||s.k==QUARTZ||s.k==COPPER;
  V albedo=c,lightTint=V(1),normal=n;
  switch(s.k){
@@ -75,10 +86,23 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
   }
   case PATHPOOL:{
    V surface=rip.sample(p.x,p.z,px);
+#ifdef GARDEN_DXR
+   if(groundEcho::terraceEcho&&promenade::region(p)&&promenade::support(p)==1.f){
+    bool covered=false;
+    V pool=promenade::pool(s,d,O,surface,px,depth,&covered);
+    if(covered)return pool;
+   }
+#endif
    V r=reflect(d,(Y+V(surface.x,0,surface.z)*.053f).unit());
    float cloud=ss(.41f,.83f,fb(p.x*2.8f,p.z*2.8f));
    float glow=ss(.22f,.91f,fastSun(p+Y*.022f));
-   V reflected=mirrorRay(p+Y*.00026f,r,depth);
+   V reflected;
+#ifdef GARDEN_DXR
+   const bool deferred=groundEcho::summerEcho&&s.echo&&!depth;
+   if(deferred)reflected=O;
+   else
+#endif
+   reflected=mirrorRay(p+Y*.00026f,r,depth);
    reflected=mix(reflected,V(reflected.lum())*V(.83f,.99f,1.147f),.38f);
    float f=pow4(1-facing);
    V a=p-s.color;
@@ -114,13 +138,21 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
    V veil=V(.69f,.736f,.763f)*(.16f+.244f*glow);
    V pool=col*(.94f+.091f*deep)+cloudy*(.063f+.144f*lightPool)+veil*wet*.43f;
    col=mix(fines,pool,.66f+.319f*deep);
+#ifdef GARDEN_DXR
+   if(deferred){
+    // The clipped reflection enters both linear mixes before exposure.
+    float gain=(.283f+.481f*f)*(.491f+.214f*wet+.321f*lightPool)*(.94f+.091f*deep)*(.66f+.319f*deep);
+    *s.echo={p+Y*.00026f,r,O,gain,swept::time};
+    s.echo->finish=groundEcho::Request::Finish::Gravel;
+   }
+#endif
    return col+V(1.19f,1.03f,.74f)*glint*(.037f+.35f*glow);
   }
   case EARTH:{
    Ground t=site.get(p);
-   float a=nn(p*3.f),b=fb(p*11.f);
+   float a=s.patternBits?s.pattern(0):nn(p*3.f),b=s.patternBits?s.pattern(1):fb(p*11.f);
    float grit=ss(.086f,-.08f,t.path+.19f*(a-.5f)+.054f*(b-.5f));
-   float moss=ss(.34f,.75f,fb(p*.832f)+.34f*(b-.43f));
+   float moss=s.patternBits?s.pattern(2):ss(.34f,.75f,fb(p*.832f)+.34f*(b-.43f));
    float bright=ss(.08f,.67f,sun*.67f+ao*.53f);
    float bank=ss(.4f,.02f,p.y);
    Lookup soil=tex(SOIL,u*.319f,v*.319f,px*.319f);
@@ -323,15 +355,15 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
    int which=int(s.a+.001f);
    Lookup wood=tex(which,u,v,px*.61f);
    V paint=wood.col;
-   float age=ss(.045f,.63f,s.b)*(.62f+.38f*ss(.24f,.6f,fb(p*7)));
+   float age=ss(.045f,.63f,s.b)*(.62f+.38f*(s.patternBits?s.pattern(0):ss(.24f,.6f,fb(p*7))));
    paint=mix(paint,V(paint.lum())*V(1.16f,1.04f,.952f),age);
    if(which==PLANKS)paint*=1.61f;
    if(which==HINOKI)paint*=1.06f;
-   float patina=ss(.35f,.64f,fb(p*1.8f)+.12f*nn(p*18.f));
+   float patina=s.patternBits?s.pattern(1):ss(.35f,.64f,fb(p*1.8f)+.12f*nn(p*18.f));
    albedo=sq(paint)*c*(.63f+.45f*patina);
    normal=bumped(n,abs(n.x)<.92f?X:Y,wood.n,.45f);
    wet=.22f+age*.57f;occl=.61f+.39f*wood.ao;
-   float pat=ss(.35f,.72f,fb3(p*18));
+   float pat=s.patternBits?s.pattern(2):ss(.35f,.72f,fb3(p*18));
    wet*=.51f+.83f*pat;smooth=.57f;
    wref=ss(.5f,.93f,n.y)*.27f*age;
    albedo*=.84f+.32f*pat;
@@ -399,10 +431,10 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
    float beam=ss(.07f,.01f,s.a)*upper;
    float age=s.b;
    float k=u*s.a*tau;
-   float freq=nn(k*18.3f,v*1.97f);
-   float fibre=nn(k*274.6f+.16f*freq,v*4.4f);
-   float furrow=ss(.078f,.011f,nn(k*127.1f,v*.68f));
-   float patina=ss(.37f,.77f,fb(k*13.76f+1.4f,v*.97f)+.17f*(freq-.51f));
+   float freq=s.patternBits?float(s.patternBits&255u)/255.f:nn(k*18.3f,v*1.97f);
+   float fibre=s.patternBits?float((s.patternBits>>8)&255u)/255.f:nn(k*274.6f+.16f*freq,v*4.4f);
+   float furrow=s.patternBits?float((s.patternBits>>16)&127u)/127.f:ss(.078f,.011f,nn(k*127.1f,v*.68f));
+   float patina=s.patternBits?0.f:ss(.37f,.77f,fb(k*13.76f+1.4f,v*.97f)+.17f*(freq-.51f));
    Lookup wood=tex(HINOKI,v*.55f+.0016f*freq,k*.42f+s.a,px*.55f);
    Lookup old=tex(PLANKS,v*.71f+u*.23f,k*.64f+v*.004f,px*.7f);
    float damp=ss(1.99f,1.38f,p.y)*pole;
@@ -411,7 +443,7 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
    pale=mix(pale,V(pale.lum())*V(1.21f,1.108f,.972f),ss(.81f,.13f,upper)*.59f);
    V amber=wood.col*V(1.04f,.91f,.78f);
    pale=mix(pale,amber,.37f*upper);
-   float blemish=ss(.23f,.78f,patina+.061f*fibre);
+   float blemish=s.patternBits?float((s.patternBits>>23)&255u)/255.f:ss(.23f,.78f,patina+.061f*fibre);
    float kerf=1.f-.34f*furrow-.19f*blemish;
    albedo=sq(pale)*c*(.95f+.21f*fibre+.11f*freq)*kerf;
    albedo*=mix(V(1.f),V(.59f,.71f,.56f),damp);
@@ -906,8 +938,17 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
     if(depth==0&&schist.film>.018f&&dot(reflected,s.n)>.016f){
        float clear=ss(.317f,.119f,schist.waterRough)*schist.film;
        if(clear>.014f){
-          V echo=mirrorRay(p+s.n*.00047f,reflected,depth,opening);
-          shine=mix(shine,echo,clear);
+          V origin=p+s.n*.00047f;
+#ifdef GARDEN_DXR
+          if(groundEcho::rockEcho&&s.echo){
+             // Missing downward rays use opening. Mix it now and add only
+             // the weighted difference after the GPU query returns.
+             *s.echo={origin,reflected,opening,clear*lobe.energy*occl,swept::time};
+             s.echo->finish=groundEcho::Request::Finish::Linear;
+             shine=mix(shine,opening,clear);
+          }else
+#endif
+          shine=mix(shine,mirrorRay(origin,reflected,depth,opening),clear);
        }
     }
     float highlight=weathering::beam(-d,cfg.sun,schist)*max(0.f,sun);
@@ -919,7 +960,13 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
   color+=secondary*(wet*(.039f+.31f*fr));
  }
  if(wref>.025f&&depth==0&&reflected.y>-.2f){
-  V reflectedCol=mirrorRay(p+n*.00064f,reflected,depth);
+  V reflectedCol;
+#ifdef GARDEN_DXR
+  bool deferGround=groundEcho::summerEcho&&s.echo&&!outcrop&&s.k!=TILE&&s.k!=VERDIGRIS;
+  if(deferGround)reflectedCol=V(.12f,.23f,.29f);
+  else
+#endif
+  reflectedCol=mirrorRay(p+n*.00064f,reflected,depth);
   float strength=wref*(.159f+.69f*pow4(1.f-facing));
   if(s.k==TILE){
    strength*=cfg.shot==7?.84f:cfg.shot==6?.71f:.63f;
@@ -947,6 +994,12 @@ inline V surfaceGarden(const Surf&s,V d,float dist,int depth){
    reflectedCol=mix(V(reflectedCol.lum())*V(.69f,.94f,1.13f),reflectedCol,.71f);
   }
   color=mix(color,reflectedCol,sat(strength));
+#ifdef GARDEN_DXR
+  if(deferGround){
+   *s.echo={p+n*.00064f,reflected,reflectedCol,sat(strength),swept::time};
+   s.echo->finish=groundEcho::Request::Finish::Linear;
+  }
+#endif
  }
  if(cfg.shot==7){
   if(s.k==TILE&&n.y>.74f)color*=plinthContact(p);

@@ -1,6 +1,9 @@
 #pragma once
 #include "math.h"
 #include "plates.h"
+#ifdef GARDEN_DXR
+#include "dxr.h"
+#endif
 #include <embree4/rtcore.h>
 struct Camera {
  V pos,target;
@@ -106,12 +109,28 @@ vector<Scatter> species;
 #include "loadmesh.h"
 struct RT {
  RTCDevice device=nullptr;
- RTCScene world=nullptr,actor=nullptr;
+ RTCScene world=nullptr,actor=nullptr,blossom=nullptr;
+ // CPU secondary rays must still see the animated flower. Keep a small
+ // independently refitted scene when DXR owns the moving vegetation.
+ void intersectWorld(RTCRayHit* ray)const{
+  rtcIntersect1(world,ray);
+  if(blossom)rtcIntersect1(blossom,ray);
+ }
+ void occludeWorld(RTCRay* ray)const{
+  rtcOccluded1(world,ray);
+  if(blossom&&ray->tfar>=0)rtcOccluded1(blossom,ray);
+ }
+ void releaseBlossom(){
+  if(blossom){rtcReleaseScene(blossom);blossom=nullptr;}
+ }
  Mesh* meshes[6]={&land,&wind,&live,&under,&arbour,&elastic::flower.posed};
  static constexpr uint firstInstance=6;
  bool splitCrown=false;
+ bool deferredCrown=false;
  void init(){
-  device=rtcNewDevice("threads=4");
+  const char* mode=getenv("GARDEN_MODE");
+  string config="threads="+std::to_string(mode&&string(mode)!="original"?omp_get_max_threads():4);
+  device=rtcNewDevice(config.c_str());
   if(!device){fprintf(stderr,"Embree is required.\n");exit(2);}
   rtcSetDeviceErrorFunction(device,[](void*,RTCError code,const char* s){fprintf(stderr,"error %d %s\n",int(code),s);exit(2);},nullptr);
   wind.moving=true;plantmotion::reset();plantmotion::bank.clear();plantmotion::ice.clear();
@@ -131,18 +150,20 @@ struct RT {
   // sub-millimetre seat receiver. Normal paths retain their old masks.
   // Bit 8 lets the macro receiver remain continuous under the
   // independently moving flower. The usual beauty mask is bit 1.
-  rtcSetGeometryMask(g,id==3?2:id==5?5:(&m==&land?9:1));
+  rtcSetGeometryMask(g,id==2?17:id==3?2:id==5?5:(&m==&land?9:1));
   rtcCommitGeometry(g);rtcAttachGeometryByID(w,g,id);rtcReleaseGeometry(g);
  }
  void build(){
+  releaseBlossom();
   if(world)rtcReleaseScene(world);
+  rest=Secondary{};
   world=rtcNewScene(device);
   elastic::flower.separated=false;
   if(plantmotion::enabled()||elastic::flower.stop){
    rtcSetSceneFlags(world,RTC_SCENE_FLAG_DYNAMIC);
    rtcSetSceneBuildQuality(world,RTC_BUILD_QUALITY_LOW);
   }
-  attach(world,0);attach(world,1);attach(world,4);splitCrown=false;
+  attach(world,0);attach(world,1);attach(world,4);splitCrown=false;deferredCrown=false;
   plantmotion::bank.resize(species.size());
   long long total=0,instances=0,movingShoots=0;
   for(uint i=0;i<species.size();i++){
@@ -175,37 +196,60 @@ struct RT {
    rtcDetachGeometry(world,4);rtcCommitScene(world);splitCrown=true;
   }
  }
- void rebuild(){
+ void rebuild(bool omitCrown=false){
   if(actor)rtcReleaseScene(actor);
   actor=nullptr;
-  if(!live.face.empty()||!under.face.empty()||splitCrown){
+  deferredCrown=splitCrown&&omitCrown;
+  if(!live.face.empty()||!under.face.empty()||(splitCrown&&!deferredCrown)){
    actor=rtcNewScene(device);
    rtcSetSceneBuildQuality(actor,RTC_BUILD_QUALITY_LOW);
-   attach(actor,2,true);attach(actor,3,true);if(splitCrown)attach(actor,4,true);rtcCommitScene(actor);
+   attach(actor,2,true);attach(actor,3,true);if(splitCrown&&!deferredCrown)attach(actor,4,true);rtcCommitScene(actor);
   }
  }
- void flex(float seconds,float exposure){
-  auto& item=elastic::flower;
-  if(item.stop){
-   if(!item.separated){
-    item.mask(world);
-    attach(world,5);
-   }else{
-    auto petals=rtcGetGeometry(world,5);
-    for(int i=0;i<2;++i)rtcUpdateGeometryBuffer(petals,RTC_BUFFER_TYPE_VERTEX,i);
-    rtcCommitGeometry(petals);
+ // Embree references the original allocations throughout. Swap in live
+ // buffers for DXR without invalidating the CPU acceleration structure.
+ struct Secondary {
+  vector<V> p,q;
+  struct Pair{vector<Pose> start,end;};
+  vector<Pair> poses;
+  size_t bytes=0;
+  void capture(){
+   // All allocations complete before ownership changes.
+   p=wind.p;q=wind.q;poses.resize(plantmotion::bank.size());
+   bytes=(p.size()+q.size())*sizeof(V);
+   for(size_t i=0;i<poses.size();i++){
+    auto& rig=plantmotion::bank[i];
+    if(rig.growth.empty())continue;
+    poses[i]={species[i].pose,rig.closing};
+    bytes+=(poses[i].start.size()+poses[i].end.size())*sizeof(Pose);
+   }
+   swapBuffers();
+  }
+  void swapBuffers(){
+   p.swap(wind.p);q.swap(wind.q);
+   for(size_t i=0;i<poses.size();i++)if(!poses[i].start.empty()){
+    poses[i].start.swap(species[i].pose);
+    poses[i].end.swap(plantmotion::bank[i].closing);
    }
   }
-  if(!plantmotion::enabled()||wind.face.empty()){
-   if(item.stop)rtcCommitScene(world);
-   return;
+  void restore(){
+   // Copy current coordinates back into the original shared allocations.
+   std::copy(wind.p.begin(),wind.p.end(),p.begin());
+   std::copy(wind.q.begin(),wind.q.end(),q.begin());
+   for(size_t i=0;i<poses.size();i++)if(!poses[i].start.empty()){
+    auto& rig=plantmotion::bank[i];
+    std::copy(species[i].pose.begin(),species[i].pose.end(),poses[i].start.begin());
+    std::copy(rig.closing.begin(),rig.closing.end(),poses[i].end.begin());
+   }
+   swapBuffers();
+   *this=Secondary{};
   }
-  plantmotion::pose(seconds,exposure);
-  float power=plantmotion::gain();
-  #pragma omp parallel for schedule(dynamic)
-  for(int j=0;j<int(plantmotion::bank.size());j++)
-   plantmotion::bank[j].flex(species[j],seconds,exposure,power);
-  plantmotion::loadIce();
+ } rest;
+ double cpuBuild=0,poseTime=0;
+ bool secondaryWind()const{return rest.bytes!=0;}
+ void commitWind(){
+  double start=secs();
+  if(secondaryWind())rest.restore();
   RTCGeometry foliage=rtcGetGeometry(world,1);
   for(int i=0;i<2;++i)rtcUpdateGeometryBuffer(foliage,RTC_BUFFER_TYPE_VERTEX,i);
   rtcCommitGeometry(foliage);
@@ -217,8 +261,58 @@ struct RT {
    rtcCommitGeometry(g);
   }
   rtcCommitScene(world);
+  cpuBuild+=secs()-start;
  }
- void close(){if(actor)rtcReleaseScene(actor);if(world)rtcReleaseScene(world);rtcReleaseDevice(device);}
+ void requireLiveWind(){if(deferredCrown)rebuild();if(secondaryWind())commitWind();}
+ void flex(float seconds,float exposure,bool secondary=false){
+  cpuBuild=poseTime=0;
+  auto& item=elastic::flower;
+  if(item.stop){
+   if(!item.separated){
+    item.mask(world);
+    if(secondary&&cfg.shot==18&&getenv("GARDEN_FLOWER_SCENE")){
+     blossom=rtcNewScene(device);
+     rtcSetSceneFlags(blossom,RTC_SCENE_FLAG_DYNAMIC);
+     rtcSetSceneBuildQuality(blossom,RTC_BUILD_QUALITY_LOW);
+     // Only the first frame changes the original flower indices.
+     rtcCommitScene(world);
+    }
+    attach(blossom?blossom:world,5);
+   }else{
+    auto petals=rtcGetGeometry(blossom?blossom:world,5);
+    for(int i=0;i<2;++i)rtcUpdateGeometryBuffer(petals,RTC_BUFFER_TYPE_VERTEX,i);
+    rtcCommitGeometry(petals);
+   }
+  }
+  if(blossom){
+   double start=secs();
+   rtcCommitScene(blossom);
+   cpuBuild+=secs()-start;
+   if(getenv("GARDEN_METER"))fprintf(stderr,"AG_FLOWER_V1 flower_faces=%zu refit=%.6f\n",item.posed.face.size(),cpuBuild);
+  }
+  if(!plantmotion::enabled()||wind.face.empty()){
+   if(item.stop&&!blossom)rtcCommitScene(world);
+   return;
+  }
+  double start=secs();
+  if(secondary&&!secondaryWind())rest.capture();
+  plantmotion::pose(seconds,exposure);
+  float power=plantmotion::gain();
+  #pragma omp parallel for schedule(dynamic)
+  for(int j=0;j<int(plantmotion::bank.size());j++)
+   plantmotion::bank[j].flex(species[j],seconds,exposure,power);
+  plantmotion::loadIce();
+  poseTime=secs()-start;
+  if(!secondary)commitWind();
+  else if(item.stop&&!blossom){
+   // Refit the current blossom even when secondary wind is frozen.
+   // World still references rest's original wind allocations.
+   double update=secs();
+   rtcCommitScene(world);
+   cpuBuild+=secs()-update;
+  }
+ }
+ void close(){releaseBlossom();if(actor)rtcReleaseScene(actor);if(world)rtcReleaseScene(world);rtcReleaseDevice(device);}
 } rt;
 // All reflected rays inherit the time of the primary, including reflections
 // traced through wet stone or water. Clear on leaving each camera scanline.
@@ -238,16 +332,48 @@ inline void castActor(RTCRayHit&r){
  r.ray.time=previous;
 }
 inline bool cast(RTCRayHit&r){
- rtcIntersect1(rt.world,&r);
+ rt.intersectWorld(&r);
  if(rt.actor)castActor(r);
  return r.hit.geomID!=RTC_INVALID_GEOMETRY_ID;
 }
 inline bool blocked(V o,V d,float far,float near=.0005f){
  RTCRay r=rayhit(o,d,far,near).ray;
- rtcOccluded1(rt.world,&r);
+ rt.occludeWorld(&r);
  return r.tfar<0;
 }
+#ifdef GARDEN_DXR
+namespace groundEcho {
+struct Request {
+ V origin,dir,base;
+ float weight=0,time=0;
+ int pixel=0,layer=0;
+ bool timber=false,tile=false;
+ // Non-negative cone marks a wet blade. Its reflected scene uses the
+ // original roughness and finite lamp after DXR returns the blocker depth.
+ float cone=-1,mask=0,blend=0;
+ enum class Finish {Standard, Gravel, Linear, Pool};
+ Finish finish=Finish::Standard;
+};
+inline thread_local Request* pending=nullptr;
+inline bool woodEnabled=false,rockEcho=false,summerEcho=false,terraceEcho=false;
+}
+#endif
+#ifdef GARDEN_DXR
+inline V meshNormalAt(const Mesh& m,const Tri& f,float time){
+ auto pos=[&](uint j){return m.moving?mix(m.p[j],m.q[j],time):m.p[j];};
+ V a=pos(f.a);
+ return cross(pos(f.b)-a,pos(f.c)-a);
+}
+#endif
 struct Surf {
+#ifdef GARDEN_DXR
+ const dxr::RockDetail* rockDetail=nullptr;
+ float groundAO=-1;
+ uint tileGrain=0,petal=0;
+ groundEcho::Request* echo=nullptr;
+#endif
+ uint patternBits=0;
+ float pattern(int k)const{return float((patternBits>>(k*10))&1023u)/1023.f;}
  uint landFace=~0u;
  uint bladeID=~0u;
  float baryB,baryC;
@@ -282,7 +408,12 @@ struct Surf {
    auto atEnd=[](uint i){return swept::swimmingNormals[i-swept::swimmingBegin];};
    n=mix(n,atEnd(tri.a)*x+atEnd(tri.b)*y+atEnd(tri.c)*z,r.ray.time);
   }
-  if(n.len2()<.00001f)n=V(r.hit.Ng_x,r.hit.Ng_y,r.hit.Ng_z);
+  if(n.len2()<.00001f){
+   n=V(r.hit.Ng_x,r.hit.Ng_y,r.hit.Ng_z);
+#ifdef GARDEN_DXR
+   if(n.x==0&&n.y==0&&n.z==0)n=meshNormalAt(m,tri,r.ray.time);
+#endif
+  }
   if(group){
    V worldN=group->pose[inst].norm(n);
    if(plantmotion::active){

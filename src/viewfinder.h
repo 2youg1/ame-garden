@@ -11,6 +11,7 @@ inline void viewfinder(int index){
  if(auto k=getenv("FOCUS"))cam.focus=atof(k);
  if(auto k=getenv("IRIS"))cam.lens=atof(k);
  if(auto k=getenv("PRECIP"))cfg.rain=atof(k);
+ if(auto k=getenv("GARDEN_RAIN_VIS"))cfg.rainVis=atof(k);
  if(auto k=getenv("RINGS"))cfg.wrinkle=atof(k);
  if(auto k=getenv("FILL"))cfg.fill=atof(k);
  if(auto k=getenv("GARDEN_GRAIN"))cfg.grain=clamp(float(atof(k)),0.f,10.f);

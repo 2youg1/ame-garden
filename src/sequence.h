@@ -101,6 +101,8 @@ inline void setupShot(int id){
  if(auto e=getenv("POWER"))cfg.sunshine=atof(e);
  if(auto e=getenv("SHAFT"))cfg.shafts=atof(e);
 }
+inline void animate(float t);
+#include "view_lod.h"
 inline void buildShot(){
  corollaLoad::begin();
  bankbloom::sprays.clear();
@@ -146,6 +148,7 @@ inline void buildShot(){
  rainBorder();verge();overhangingLeader();
  bankflora::populate();
  silviculture::link();
+ viewLOD::reduce();
  settleSnow();
 }
 
@@ -409,5 +412,13 @@ inline void animate(float t){
  if(climate::garden.enabled){
   climate::garden.motion(t);
   climate::garden.lighting();
+ }
+ // A single Blender exposure uses the same pose for LOD, rays and shutter samples.
+ if(const char* pose=getenv("GARDEN_CAMERA")){
+  Camera c;
+  if(sscanf(pose,"%f%f%f%f%f%f%f%f%f%f",&c.pos.x,&c.pos.y,&c.pos.z,
+    &c.target.x,&c.target.y,&c.target.z,&c.fov,&c.focus,&c.lens,&c.roll)!=10)
+    throw std::runtime_error("Invalid Blender camera");
+  cam=c;
  }
 }

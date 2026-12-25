@@ -16,6 +16,19 @@ inline void shafts(Image&film, const vector<float>&depth){
  const float range=43.f;
  vector<float> cells(u*v*slices);
  auto cell=[&](int x,int y,int k)->float&{return cells[(y*u+x)*slices+k];};
+ bool computed=false;
+#ifdef GARDEN_DXR
+ if(cfg.shot==17&&gpuBake::ready&&w<=1920&&w>=480&&!cfg.acer){
+    float camera[]={cam.pos.x,cam.pos.y,cam.pos.z,cam.focal,
+        cam.dir.x,cam.dir.y,cam.dir.z,float(w),cam.right.x,cam.right.y,cam.right.z,float(h),
+        cam.up.x,cam.up.y,cam.up.z,cfg.clock,cfg.sun.x,cfg.sun.y,cfg.sun.z,cfg.fog};
+    double start=secs();
+    try{computed=dxr::mistGrid(u,v,stride,camera,cells.data());}
+    catch(const std::exception& e){gpuBake::fail(e);}
+    if(getenv("GARDEN_METER"))fprintf(stderr,"AG_MIST_V1 mist_gpu=%d mist_batch=%.6f\n",int(computed),secs()-start);
+ }
+#endif
+ if(!computed){
  #pragma omp parallel for schedule(dynamic,3)
  for(int j=0;j<v;j++){
   for(int i=0;i<u;i++){
@@ -53,6 +66,7 @@ inline void shafts(Image&film, const vector<float>&depth){
     cell(i,j,k)=sum*(2*range/((slices-1)*per));
    }
   }
+ }
  }
  #pragma omp parallel for
  for(int j=0;j<h;j++){

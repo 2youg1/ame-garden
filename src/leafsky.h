@@ -3,6 +3,9 @@
 #include "data.h"
 #include "leafplates.h"
 #include "hedgelight.h"
+#ifdef GARDEN_DXR
+#include "dxr_bake.h"
+#endif
 
 // Transport over a leaf is tied to the plant, not its pixel coverage.
 // Integrate a thin, green-transmitting stack along the same ray to avoid
@@ -20,7 +23,7 @@ inline float stackPass(V p, V d, float bias, float& near, float& moss) {
     float pass = 1;
     for (int i = 0; i < 4; i++) {
         auto ray = rayhit(p, d, 53.f, bias);
-        rtcIntersect1(rt.world, &ray);
+        rt.intersectWorld(&ray);
         if (ray.hit.geomID == RTC_INVALID_GEOMETRY_ID)
             return pass;
         bool group = ray.hit.instID[0] != RTC_INVALID_GEOMETRY_ID;
@@ -114,6 +117,9 @@ inline vector<Position> label(Mesh& mesh, bool instanced, uint base = 0, vector<
         mesh.leafID.clear();
     return out;
 }
+#ifdef GARDEN_DXR
+#include "canopy_dxr.h"
+#endif
 inline void bake(int quality) {
     lamina::start();
     hedge::clear();
@@ -154,6 +160,10 @@ inline void bake(int quality) {
     const int grain = quality == 0 ? 7 : quality == 1 ? 13 : quality == 2 ? 24 : 43;
     fprintf(stderr, "Canopy daylight: %zu explicit and %zu instanced leaves, %d directions per point\n",
             single, points.size() - single, grain);
+#ifdef GARDEN_DXR
+    if(!gpuCanopy(points,single,grain))
+#endif
+    {
 #pragma omp parallel for schedule(dynamic, 64)
     for (size_t j = 0; j < points.size(); j++) {
         int count = grain;
@@ -161,6 +171,7 @@ inline void bake(int quality) {
         if (r < sq(3.62f) && j < single)
             count += grain * 3;
         leafFlux[j] = measure(points[j], count, uint(j) * 720331u);
+    }
     }
     lamina::bake(quality);
     hedge::bake(quality);
