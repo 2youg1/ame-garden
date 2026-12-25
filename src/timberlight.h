@@ -15,7 +15,7 @@ inline bool floorReturn(V start,V w,V& result) {
     V q=shrineFrame.local(start+distance*w);
     if(max(abs(q.x),abs(q.z))>azumaya::plan().plinth)return false;
     auto hit=rayhit(start,w,distance+.017f,.00019f);
-    rtcIntersect1(rt.world,&hit);
+    rt.intersectWorld(&hit);
     if(hit.hit.geomID==RTC_INVALID_GEOMETRY_ID)return false;
     Surf s(hit,start,w);
     if((s.k!=TILE&&s.k!=CAST)||s.n.y<.971f)return false;

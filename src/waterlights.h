@@ -7,6 +7,25 @@
 // Elliptical Gaussian radiance is convolved with an angular pixel cone.
 namespace reflectionLights {
  inline float strength=[](){auto v=getenv("GARDEN_SCRIM");return v?clamp(float(atof(v)),0.f,4.f):1.f;}();
+ // Shared description for CPU evaluation and the resident GPU light table.
+ template<class Add> inline void skyWindows(V at,bool left,Add ellipse){
+   V a=Z,b=X;
+   if(left){
+    ellipse(at-b*1.64f+Y*.861f-a*.182f,a,Y,.489f,.092f,V(4.49f,6.48f,6.93f));
+    ellipse(at-b*1.44f+Y*.193f-a*.169f,a,Y,.573f,.071f,V(5.96f,9.62f,10.12f));
+    ellipse(at-b*1.69f+Y*.816f+a*.426f,a,Y,.079f,.042f,V(8.1f,13.2f,14.3f));
+    ellipse(at-b*1.73f+Y*.879f-a*.298f,a,Y,.082f,.034f,V(14.4f,18.7f,16.7f));
+   }
+   // Long slivers of overcast sky border the opposite bank and the
+   // brighter side of the canopy. These are all in scene space.
+   ellipse(at+b*1.24f+Y*.772f+a*.273f,a,Y,.614f,.139f,V(7.23f,10.12f,12.47f));
+   ellipse(at+b*1.18f+Y*.647f-a*.347f,a,Y,.187f,.083f,V(41.2f,43.7f,34.1f));
+   ellipse(at+a*1.29f+Y*.721f-b*.52f,b,Y,.581f,.091f,V(12.08f,19.24f,21.24f));
+   ellipse(at-a*1.04f+Y*.659f+b*.076f,b,Y,.621f,.181f,V(4.87f,9.5f,8.22f));
+   ellipse(at+Y*.912f+a*.216f+b*.579f,b,a,.524f,.123f,V(8.73f,12.23f,15.16f));
+   ellipse(at+Y*1.08f-a*.819f-b*.237f,b,a,.120f,.074f,V(46.1f,41.7f,27.6f));
+   ellipse(at+Y*.697f+a*.914f-b*.381f,b,a,.098f,.061f,V(17.1f,27.4f,29.2f));
+ }
  inline V lamp(V pos,V ray,float range,float cone){
   if((!spillway::active()&&cfg.shot!=12&&cfg.shot!=13&&cfg.shot!=10&&cfg.shot!=2&&cfg.shot!=1&&cfg.shot!=19&&cfg.shot!=5)||strength==0)return O;
   V fill;
@@ -93,7 +112,6 @@ namespace reflectionLights {
    // surface, since the reflected ray leaves a different facet every time.
    V at=cfg.impact;
    if(ray.y<.041f||(pos-at).len2()>2.25f)return O;
-   V a=Z,b=X;
    if(cfg.shot==1){
     // Skylight on the camera side, just above the pond. Small gaps in
     // the arcade reflect in the near face of the pendant meniscus.
@@ -103,21 +121,7 @@ namespace reflectionLights {
     ellipse(at+Z*.779f+X*.592f+Y*.231f,X,Y,.082f,.146f,V(15.3f,24.1f,27.3f));
     ellipse(at+Z*.782f+X*.723f+Y*.192f,X,Y,.021f,.039f,V(84.3f,91.4f,93.6f));
    }
-   if(ray.x<-.041f){
-    ellipse(at-b*1.64f+Y*.861f-a*.182f,a,Y,.489f,.092f,V(4.49f,6.48f,6.93f));
-    ellipse(at-b*1.44f+Y*.193f-a*.169f,a,Y,.573f,.071f,V(5.96f,9.62f,10.12f));
-    ellipse(at-b*1.69f+Y*.816f+a*.426f,a,Y,.079f,.042f,V(8.1f,13.2f,14.3f));
-    ellipse(at-b*1.73f+Y*.879f-a*.298f,a,Y,.082f,.034f,V(14.4f,18.7f,16.7f));
-   }
-   // Long slivers of overcast sky border the opposite bank and the
-   // brighter side of the canopy. These are all in scene space.
-   ellipse(at+b*1.24f+Y*.772f+a*.273f,a,Y,.614f,.139f,V(7.23f,10.12f,12.47f));
-   ellipse(at+b*1.18f+Y*.647f-a*.347f,a,Y,.187f,.083f,V(41.2f,43.7f,34.1f));
-   ellipse(at+a*1.29f+Y*.721f-b*.52f,b,Y,.581f,.091f,V(12.08f,19.24f,21.24f));
-   ellipse(at-a*1.04f+Y*.659f+b*.076f,b,Y,.621f,.181f,V(4.87f,9.5f,8.22f));
-   ellipse(at+Y*.912f+a*.216f+b*.579f,b,a,.524f,.123f,V(8.73f,12.23f,15.16f));
-   ellipse(at+Y*1.08f-a*.819f-b*.237f,b,a,.120f,.074f,V(46.1f,41.7f,27.6f));
-   ellipse(at+Y*.697f+a*.914f-b*.381f,b,a,.098f,.061f,V(17.1f,27.4f,29.2f));
+   skyWindows(at,ray.x<-.041f,ellipse);
   }else if(cfg.shot==12){
    V at=shrineFrame.at(2.293f,3.3f-shrineFrame.p.y,.828f);
    if((pos-at).len2()>.48f)return O;

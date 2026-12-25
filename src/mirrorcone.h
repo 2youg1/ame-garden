@@ -9,6 +9,7 @@
 // clamped edge. The convolution is applied before Fresnel and rain.
 namespace momiji {
 struct ConeMap {
+ static constexpr int efficientWidth=624;
  struct Band {
   int w=0,h=0;
   vector<V> light;
@@ -35,7 +36,7 @@ struct ConeMap {
   ratio=0;
   if(!wide())return;
   Band &base=filter[0];
-  int width=cfg.quality==0?624:cfg.quality==1?816:1008;
+  int width=cfg.quality==0?efficientWidth:cfg.quality==1?816:1008;
   int w=width+width/3,h=(width*9/16)+width/3;
   base.init(w,h);
   margin=width/6.f;ratio=width/float(cam.w);
@@ -49,7 +50,7 @@ struct ConeMap {
     V col;float nearest=180.f;
     if(d.y<-.037f){
      V p=cam.pos+d*((cfg.waterLevel-cam.pos.y)/d.y);
-     col=evaluate(p,reflect(d,Y),nearest);
+     col=evaluate(p,reflect(d,Y),nearest,j*w+i);
     }
     base.light[j*w+i]=minc(col,V(3.74f));
     base.cover[j*w+i]=ss(3.48f,1.12f,nearest);

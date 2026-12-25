@@ -15,13 +15,21 @@ TAKES = (
     'The far bank','A fallen corolla','Bluetail','June','First snow','Footsteps','Reprise'
 )
 
+def curves(action):
+    if hasattr(action,'fcurves'):
+        return action.fcurves
+    if not action.layers:
+        action.layers.new('Animation').strips.new(type='KEYFRAME')
+    return action.layers[0].strips[0].channelbag(action.slots[0],ensure=True).fcurves
+
 def channel(action,path,values,group_name=''):
     array=np.asarray(values,dtype=np.float32)
     if array.ndim==1:
         array=array[:,None]
     times=np.arange(1,len(array)+1,dtype=np.float32)
     for index,column in enumerate(array.T):
-        fc=action.fcurves.new(data_path=path,index=index,action_group=group_name)
+        group_key='action_group' if hasattr(action,'fcurves') else 'group_name'
+        fc=curves(action).new(data_path=path,index=index,**{group_key:group_name})
         # Save only the endpoints when a property is constant over a shot.
         co=np.column_stack((times,column))
         if len(co)>2 and np.ptp(column)<1.e-8:
@@ -34,12 +42,20 @@ def channel(action,path,values,group_name=''):
 
 def animate(obj,name):
     action=bpy.data.actions.new(name)
-    obj.animation_data_create().action=action
+    data=obj.animation_data_create()
+    if not hasattr(action,'fcurves'):
+        action.slots.new(obj.id_type,obj.name)
+    data.action=action
+    if not hasattr(action,'fcurves'):
+        data.action_slot=action.slots[0]
     return action
 
 def wind_action(take):
     action=bpy.data.actions.new('Breeze   /   foliage displacement')
-    action.id_root='KEY'
+    if hasattr(action,'fcurves'):
+        action.id_root='KEY'
+    else:
+        action.slots.new('KEY','Breeze')
     channel(action,'key_blocks["Breeze"].value',take['wind'],'Foliage')
     return action
 
@@ -87,7 +103,7 @@ def cameras(scene,source):
         if changes:
             obj['Cut frames'] = [j+1 for j in changes]
             for action in (a, f):
-                for fc in action.fcurves:
+                for fc in curves(action):
                     for point in fc.keyframe_points:
                         if int(point.co[0]) in changes:
                             point.interpolation='CONSTANT'
@@ -179,33 +195,49 @@ def atmosphere(scene,take,f,winter):
     mist.start=1.31
     mist.depth=1./float(take['fog'][f])
     mist.falloff='LINEAR'
-    scene.use_nodes=True
-    g=Graph(scene.node_tree)
+    modern=hasattr(scene,'compositing_node_group')
+    if modern:
+        tree=bpy.data.node_groups.new('Garden air','CompositorNodeTree')
+        tree.interface.new_socket(name='Image',in_out='OUTPUT',socket_type='NodeSocketColor')
+        scene.compositing_node_group=tree
+    else:
+        scene.use_nodes=True
+        tree=scene.node_tree
+    g=Graph(tree)
     layers=g.node('CompositorNodeRLayers','Cycles   /   linear light')
-    haze=g.node('CompositorNodeMixRGB','Humid air')
+    haze=g.node('Mix','Humid air',data_type='RGBA') if modern else g.node('CompositorNodeMixRGB','Humid air')
     # The denoised beauty and unfiltered mist diverge around soft
     # silhouettes. Keep a small spatial footprint on the depth mask.
     if scene.get('Macro optics',False):
         smooth=g.node('CompositorNodeBlur','Mist coverage')
-        smooth.filter_type='GAUSS'
-        smooth.size_x=smooth.size_y=3
+        if modern:
+            g.feed(smooth,'Size',(3,3))
+        else:
+            smooth.filter_type='GAUSS'
+            smooth.size_x=smooth.size_y=3
         g.feed(smooth,0,layers.outputs['Mist'])
         g.feed(haze,0,smooth.outputs[0])
     else: g.feed(haze,0,layers.outputs['Mist'])
-    g.feed(haze,1,layers.outputs['Image'])
+    g.feed(haze,6 if modern else 1,layers.outputs['Image'])
     colour=(.596,.738,1.04) if winter else tuple(float(x)*.903 for x in take['air'][f])
-    g.feed(haze,2,colour)
+    g.feed(haze,7 if modern else 2,colour)
     grade=g.node('CompositorNodeHueSat','Foliage response')
-    g.feed(grade,'Image',haze.outputs[0])
+    g.feed(grade,'Image',haze.outputs[2 if modern else 0])
     g.feed(grade,'Saturation',1.036 if winter else 1.174)
     bloom=g.node('CompositorNodeGlare','Mist around highlights')
-    bloom.glare_type='FOG_GLOW'
-    bloom.quality='HIGH'
-    bloom.size=7
-    bloom.threshold=1.08
-    bloom.mix=-.719
+    if modern:
+        g.feed(bloom,'Type','Fog Glow')
+        g.feed(bloom,'Quality','High')
+        g.feed(bloom,'Threshold',1.08)
+        g.feed(bloom,'Strength',.281)
+    else:
+        bloom.glare_type='FOG_GLOW'
+        bloom.quality='HIGH'
+        bloom.size=7
+        bloom.threshold=1.08
+        bloom.mix=-.719
     g.feed(bloom,'Image',grade.outputs[0])
-    out=g.node('CompositorNodeComposite')
+    out=g.node('NodeGroupOutput' if modern else 'CompositorNodeComposite')
     g.feed(out,0,bloom.outputs[0])
     g.layout(out)
 

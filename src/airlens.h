@@ -56,9 +56,9 @@ struct Skin {
   }
   return {b,g.unit(),length};
  }
- template<class Environment> V scatter(V q,V n,V ray,Environment sample)const{
+ template<class Emit> float paths(V q,V n,V ray,Emit emit)const{
   auto air=dielectric::split(ray,n,1.f/dielectric::green);
-  V energy=sample(point(q),reflect(ray,n))*air.reflectivity;
+  emit(point(q),reflect(ray,n),air.reflectivity);
   float throughput=1.f-air.reflectivity;
   V direction=air.through;
   // A large, flattened drop may trap several chords by total
@@ -67,14 +67,19 @@ struct Skin {
    auto rim=exit(q,direction);
    auto water=dielectric::split(direction,-rim.n,dielectric::green);
    q=rim.q;
-   if(water.reflectivity<1.f)energy+=sample(point(q),water.through)*(throughput*(1.f-water.reflectivity));
+   if(water.reflectivity<1.f)emit(point(q),water.through,throughput*(1.f-water.reflectivity));
    throughput*=water.reflectivity;
    direction=reflect(direction,rim.n);
   }
   // Close the unresolved internal tail with the weighted mean
   // of paths which reached air. This conserves energy in a white
   // furnace, even for a caustic orbit at the upper iteration bound.
-  return energy/max(.000001f,1.f-throughput);
+  return max(.000001f,1.f-throughput);
+ }
+ template<class Environment> V scatter(V q,V n,V ray,Environment sample)const{
+  V energy;
+  float norm=paths(q,n,ray,[&](V p,V d,float w){energy+=sample(p,d)*w;});
+  return energy/norm;
  }
 };
 }

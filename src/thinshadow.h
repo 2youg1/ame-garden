@@ -56,7 +56,7 @@ struct Patch{
         float near=.000006f;
         for(int k=0;k<5&&near<reach;k++){
             auto ray=rayhit(p,d,reach,near);
-            rtcIntersect1(rt.world,&ray);
+            rt.intersectWorld(&ray);
             if(ray.hit.geomID==RTC_INVALID_GEOMETRY_ID||ray.hit.instID[0]!=RTC_INVALID_GEOMETRY_ID
                ||rt.meshes[ray.hit.geomID]!=&land)return V(1);
             uint id=ray.hit.primID;
@@ -162,7 +162,7 @@ struct Window {
         for(int i=0;i<6;i++){
             auto ray=rayhit(p,d,.123f,near,4);
             ray.ray.time=time;
-            rtcIntersect1(rt.world,&ray);
+            rt.intersectWorld(&ray);
             if(ray.hit.geomID!=5||ray.hit.instID[0]!=RTC_INVALID_GEOMETRY_ID)break;
             const auto& m=elastic::flower.posed.mat[ray.hit.primID];
             near=ray.ray.tfar+.000009f;
@@ -175,7 +175,14 @@ struct Window {
         }
         return c;
     }
-    void project(){
+    bool deferToCamera()const{
+#ifdef GARDEN_DXR
+        return cfg.shot==18&&!cfg.quality&&getenv("GARDEN_PETAL_WINDOW");
+#else
+        return false;
+#endif
+    }
+    void project(bool device=false){
         if(!elastic::flower.separated||capfocus::openings.empty()||charts.empty()||
            cfg.shot!=18||last==cfg.clock)return;
         if(!w)prepare(charts[0]);
@@ -183,6 +190,26 @@ struct Window {
         vector<V> r(w*h,V(1));
         int n=int(capfocus::openings.size());
         int rays=min(n,cfg.quality>1?15:7);
+        bool computed=false;
+#ifdef GARDEN_DXR
+        if(device&&deferToCamera()&&points.size()+n<4000000){
+            static_assert(sizeof(V)==12);
+            struct Probe {V v;float unused;};
+            static_assert(sizeof(Probe)==16);
+            vector<Probe> probes(points.size()+n);
+            for(size_t i=0;i<points.size();++i)probes[i].v=points[i];
+            for(int i=0;i<n;++i)probes[points.size()+i].v=capfocus::openings[i].source;
+            try{
+                double startTime=secs();
+                computed=dxr::petalWindow(probes.data(),r.data(),unsigned(points.size()),n,rays);
+                if(computed&&getenv("GARDEN_METER"))
+                    fprintf(stderr,"AG_WINDOW_V1 cells=%zu taps=%d seconds=%.6f\n",points.size(),rays,secs()-startTime);
+            }catch(const std::exception& e){
+                fprintf(stderr,"Petal window fallback: %s\n",e.what());
+            }
+        }
+#endif
+        if(!computed){
         #pragma omp parallel for schedule(dynamic,72)
         for(int i=0;i<w*h;i++){
             V p=points[i];
@@ -196,6 +223,7 @@ struct Window {
                 sum+=through(p,sun.source,frac(j*.618034f+hashf(i+751u)));
             }
             r[i]=sum/rays;
+        }
         }
         #pragma omp parallel for schedule(static)
         for(int z=1;z<h-1;z++)for(int x=1;x<w-1;x++){

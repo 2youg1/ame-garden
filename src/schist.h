@@ -33,6 +33,11 @@ inline Lookup fragment(V p,V n,float px,V& slope){
     return a+b+c;
 }
 inline Skin bank(const Surf& s,float px,V d) {
+#ifdef GARDEN_DXR
+    if(auto r=s.rockDetail)
+        return {V(r->r,r->g,r->b),V(r->nx,r->ny,r->nz),r->occlusion,r->film,
+                mix(r->dry,r->wet,r->film),r->moss,r->fringe,r->dry,r->wet};
+#endif
     V n=s.n,p=s.p;
     bool chip=int(s.a)==GRANITE;
     auto chart=chip?Mapping{}:directions(s);

@@ -25,7 +25,16 @@ struct Kernel{
  }
 };
 inline float rate(float size){return DropSpectrum::terminal(size*2.24f);}
-inline void trace(Film&f,V a,V b,float radius,float time,float duration,uint seed,float density){
+struct ProbeBatch {
+#ifdef GARDEN_DXR
+ struct Drop {V a,b;float radius,time,duration;uint seed;float density;};
+ vector<Drop> visible;
+ vector<dxr::Ray> queries;
+ size_t samples=0;
+#endif
+};
+inline void trace(Film&f,V a,V b,float radius,float time,float duration,uint seed,float density,
+                  ProbeBatch* batch=nullptr,const V* known=nullptr){
  if(duration<=0||density<=0)return;
  V s=cam.project(a),t=cam.project(b);
  int w=cam.w,h=cam.h;
@@ -45,13 +54,26 @@ inline void trace(Film&f,V a,V b,float radius,float time,float duration,uint see
  int top=max(0,flint(min(s.y,t.y)-span)),bottom=min(h-1,flint(max(s.y,t.y)+span));
  if(top>bottom||outside(s.x,t.x,-span,w+span))return;
  V mid=(a+b)*.5f;
- float direct=sunMap.hard(mid,.024f)*cfg.sunshine;
- Irr sample=air.get(mid);
- float skylight=sat(.11f+sample.open+.23f*sample.leaf);
  float phase=hashf(seed*31937u)*tau;
  float angular=sqrtf(8.f*.0728f/(998.2f*cube(radius)));
  float angle=angular*time+phase;
  float rot=angular*duration;
+#ifdef GARDEN_DXR
+ if(batch){
+  float relevance=ss(.0011f,.014f,shutter*shape.area*min(1.f,shape.extent));
+  int count=6+int(7*relevance);
+  V d=(mid-cam.pos).unit();
+  // The angle is in [0,2pi), so an eight-radian interval stores the count.
+  batch->queries.push_back({mid.x,mid.y,mid.z,rainglass::axial(diameter,angle+.5f*rot),
+                            d.x,d.y,d.z,8.f*count+hashf(seed*127313u)*tau});
+  batch->visible.push_back({a,b,radius,time,duration,seed,density});
+  batch->samples+=count;
+  return;
+ }
+#endif
+ float direct=sunMap.hard(mid,.024f)*cfg.sunshine;
+ Irr sample=air.get(mid);
+ float skylight=sat(.11f+sample.open+.23f*sample.leaf);
  float lowpass=expf(-.5f*sq(rot/(shape.extent+.03f)));
  float deformation=ss(.67f,3.6f,diameter);
  float clearance=dot((mid-cam.pos).unit(),cfg.sun);
@@ -75,7 +97,7 @@ inline void trace(Film&f,V a,V b,float radius,float time,float duration,uint see
  }
  if(rainglass::active&&(cfg.shot==11||spillway::active())){
   float relevance=ss(.0011f,.014f,shutter*shape.area*min(1.f,shape.extent));
-  V res=rainglass::probe(mid,(mid-cam.pos).unit(),diameter,angle+.5f*rot,seed,relevance);
+  V res=known?*known:rainglass::probe(mid,(mid-cam.pos).unit(),diameter,angle+.5f*rot,seed,relevance);
   float exposure=.83f+1.18f*ss(3.9f,9.97f,depth);
   V focused=res*(2.32f+3.19f*flash+2.61f*pow4(flash));
   // A long exposure integrates the pendular highlights. Very near,

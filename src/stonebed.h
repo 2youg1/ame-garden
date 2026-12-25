@@ -15,7 +15,7 @@ struct Paving {
 inline float cellDistance(float axis,float offset) {
     return .5f-abs(frac(axis+offset)-.5f);
 }
-inline Paving cut(V q,V normal,float px,float id,V d) {
+inline Paving cut(V q,V normal,float px,float id,V d,uint detail=0) {
     const auto& plan=azumaya::plan();
     float w=plan.module(), offset=.5f*plan.tiles;
     bool flat=q.y>-.01392f;
@@ -47,9 +47,9 @@ inline Paving cut(V q,V normal,float px,float id,V d) {
         else tile.n=V(dot(tilt,ax>az?W:U),tilt.y,0);
     }
     float dist=(.5f-max(abs(u),abs(v)))*w;
-    float powder=fb3(q*V(133.f,83.f,147.f));
-    float mist=nn(q*43.17f);
-    float tooth=nn(q*312.73f);
+    float powder=detail?float(detail&1023u)/1023.f:fb3(q*V(133.f,83.f,147.f));
+    float mist=detail?float((detail>>10)&1023u)/1023.f:nn(q*43.17f);
+    float tooth=detail?float((detail>>20)&1023u)/1023.f:nn(q*312.73f);
     float groove=ss(.0054f,.0014f,dist+.00124f*(mist-.47f)+.0017f*(powder-.5f));
     float chip=ss(.714f,.891f,powder+.166f*tooth)*ss(.0084f,.0027f,dist);
     float edge=ss(.0124f,.0023f,dist+.0031f*(powder-.5f));

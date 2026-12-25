@@ -37,7 +37,15 @@ inline V skyRay(uint begin,uint end,V origin,V direction){
  }
  return pass;
 }
-inline void skylight(bool measure=false){
+struct Fan {
+ vector<V> pass;
+ size_t shelf=0;
+#ifdef GARDEN_DXR
+ vector<dxr::Ray> rays;
+ bool gather=false;
+#endif
+};
+inline void skylight(bool measure=false,Fan* fan=nullptr){
  if(!rt.splitCrown||!wide()||getenv("GARDEN_STATIC_SKYLIGHT"))return;
  if(arbourBeam.size()!=arbour.p.size())arbourBeam.assign(arbour.p.size(),O);
  if(arbourSky.size()!=arbour.p.size())arbourSky.assign(arbour.p.size(),O);
@@ -57,6 +65,22 @@ inline void skylight(bool measure=false){
   auto &leaf=crownRain::leaves[index];
   const auto &g=joints[leaf.id];
   V sum[7],side[7],surround;
+#ifdef GARDEN_DXR
+  size_t probe=size_t(index)*35;
+#endif
+  auto visibilityAt=[&](V p,V d){
+#ifdef GARDEN_DXR
+   if(fan){
+    size_t k=probe++;
+    if(fan->gather){
+     fan->rays[k]=frameDX::ray(p,d,float(g.begin),float(g.end));
+     return V(1);
+    }
+    return fan->pass[k];
+   }
+#endif
+   return skyRay(g.begin,g.end,p,d);
+  };
   // Derive the vertex range from the actual botanical mesh. The
   // seven veins are defined at v=0..1. Petiole and dew are excluded.
   uint first=g.last,last=g.first;
@@ -87,7 +111,7 @@ inline void skylight(bool measure=false){
     V d=(cfg.sun+x*(r*cosf(phi))+z*(r*sinf(phi))).unit();
     float w=.39f+.54f*frac(.618034f*k+.366f*lobe);
     V p=mix(base,end,w);
-    sum[lobe]+=skyRay(g.begin,g.end,p,d);
+    sum[lobe]+=visibilityAt(p,d);
    }
    sum[lobe]*=1.f/rays;
    average+=sum[lobe]*(1.f/7);
@@ -103,7 +127,7 @@ inline void skylight(bool measure=false){
      float radius=opening*sqrtf((k+.5f)/taps);
      V d=(apertures[i]+e1[i]*(radius*cosf(phi))+e2[i]*(radius*sinf(phi))).unit();
      float t=.317f+.633f*frac(.75487767f*(k+1)+.3883f*lobe+.427f*i);
-     V visibility=skyRay(g.begin,g.end,mix(base,end,t),d);
+     V visibility=visibilityAt(mix(base,end,t),d);
      energy+=i==0?(.397f*visibility.y+.603f*visibility.z):i==1?visibility.y:(.531f*visibility.x+.469f*visibility.y);
     }
     side[lobe][i]=energy/taps;
@@ -111,6 +135,9 @@ inline void skylight(bool measure=false){
    surround+=side[lobe]*(1.f/7);
    if(measure)transfer::record[index][lobe]={sum[lobe],side[lobe]};
   }
+#ifdef GARDEN_DXR
+  if(fan&&fan->gather)continue;
+#endif
   if(measure)continue;
   for(uint k=first;k<last;k++){
    const auto &v=arbour.at[k];
@@ -121,3 +148,36 @@ inline void skylight(bool measure=false){
  }
 }
 }
+
+#ifdef GARDEN_DXR
+namespace momiji {
+// Fixed quality-zero quadrature: seven lobes times (two sun + three sky).
+// One pass gathers rays, a second consumes RGB transfer in the same order.
+inline bool traceFan(Fan& fan){
+ using namespace pondweed;
+ const int w=ShallowBeam::quickWidth;
+ float pitch=4.48f/w;
+ int h=int(3.36f/pitch);
+ fan.shelf=crownRain::leaves.size()*35;
+ fan.rays.resize(fan.shelf+w*h);
+ fan.gather=true;
+ skylight(false,&fan);
+ fan.gather=false;
+ #pragma omp parallel for
+ for(int j=0;j<h;j++)for(int i=0;i<w;i++){
+    V p=xyz(ShallowBeam::x0+(i+.5f)*pitch,cfg.waterLevel,ShallowBeam::z0+(j+.5f)*pitch);
+    fan.rays[fan.shelf+j*w+i]=frameDX::ray(p+Y*.0004f,cfg.sun,0,0);
+ }
+ vector<float> material(arbour.mat.size());
+ #pragma omp parallel for
+ for(int i=0;i<int(material.size());i++){
+    auto& m=arbour.mat[i];
+    material[i]=m.kind==TWIG?-1:m.kind==MAPLEBLADE?.86f+.35f*ss(.03f,.31f,m.color.y):0;
+ }
+ fan.pass.resize(fan.rays.size());
+ bool ok=dxr::crownLight(fan.rays.data(),fan.pass.data(),unsigned(fan.pass.size()),material.data(),unsigned(material.size()));
+ if(getenv("GARDEN_METER"))fprintf(stderr,"AG_FAN_V1 probes=%zu shelf=%d device=%d\n",fan.shelf,w*h,int(ok));
+ return ok;
+}
+}
+#endif

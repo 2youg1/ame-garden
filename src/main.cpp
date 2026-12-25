@@ -27,11 +27,28 @@ int main(int argc,char**argv){
  omp_set_num_threads(threads);
  rt.init();
  try{
+#ifdef GARDEN_DXR
+ gpuBake::prepare(width);
+#endif
  setupShot(id);
  buildShot();
  logtime("geometry");
  rt.build();
  bake();
+#ifdef GARDEN_DXR
+ // One little-endian frame index per request. No speculative rendering.
+ if(getenv("GARDEN_SESSION")){
+  _setmode(_fileno(stdin),_O_BINARY);
+  while(dxr::waitFrame()){
+   int frame=-1;
+   if(_read(_fileno(stdin),&frame,sizeof(frame))!=sizeof(frame))break;
+   if(frame<0||frame>=countFrames(id))throw std::runtime_error("invalid frame request");
+   renderFrame(0,frame,width);
+   fflush(stderr);
+   if(fputc(0x1e,stdout)==EOF||fflush(stdout))break;
+  }
+ }else
+#endif
  for(int j=0;j<n;j++){
   if(getenv("VIEWS"))cfg.shot=id+j;
   renderFrame(j,start+j*step,width);

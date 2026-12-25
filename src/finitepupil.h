@@ -51,6 +51,11 @@ inline Sample expose(V direction,const Camera&eye,bool &front){
  if(!front)return primary(direction,eye,sight.straight,cfg.shot==18);
  Camera shifted=eye;
  shifted.pos=sight.origin;
+#ifdef GARDEN_DXR
+ // Offset pupil rays do not share the chief ray's origin.
+ frameDX::current=nullptr;
+ frameDX::primaryUsed=false;
+#endif
  return primary(sight.ray,shifted);
 }
 // Two opposite rays can pass either side of a twig or drop. Only stop

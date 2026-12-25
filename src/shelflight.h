@@ -10,6 +10,7 @@ namespace momiji::pondweed {
 struct ShallowBeam {
  static constexpr int count=4;
  static constexpr float x0=-2.2f,z0=-.971f,spacing=.127f;
+ static constexpr int quickWidth=416;
  int width=0,height=0;
  float pitch=1;
  struct Lobe {float dx,dz,energy;};
@@ -18,7 +19,7 @@ struct ShallowBeam {
  double incident=0,delivered[count]{},unfiltered[count]{};
  template<class Interface,class Light>
  void scatter(Interface normal,Light visible){
-  width=cfg.quality==0?416:cfg.quality==1?608:832;
+  width=cfg.quality==0?quickWidth:cfg.quality==1?608:832;
   pitch=4.48f/width;
   height=int(3.36f/pitch);
   float inv=1/pitch;
@@ -33,7 +34,7 @@ struct ShallowBeam {
     auto ray=dielectric::split(-cfg.sun,n,1.f/dielectric::green);
     V shift=ray.through*(inv/max(.27f,-ray.through.y));
     float energy=sat(dot(n,cfg.sun))*(1-ray.reflectivity)/(cfg.sun.y*max(.17f,n.y));
-    entry[j*width+i]={dot(shift,R),dot(shift,K),energy*visible(surface)};
+    entry[j*width+i]={dot(shift,R),dot(shift,K),energy*visible(surface,j*width+i)};
    }
   }
   incident=0;

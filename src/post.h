@@ -43,6 +43,13 @@ struct Image{
 #include "aperture.h"
 #include "finitepupil.h"
 #include "parallax.h"
+#ifdef GARDEN_DXR
+#include "ground_echo.h"
+#include "maple_paint.h"
+#include "split_queue.h"
+#include "folded_batch.h"
+#include "apron_batch.h"
+#endif
 struct Film : Image{
  struct Coverage {V foreground;float depth=0,weight=0;};
  vector<Coverage> cover;
@@ -75,9 +82,62 @@ struct Film : Image{
    if(adaptive)a=V(a.y,1-a.x,0);
    pattern.push_back(a);
   }
-  #pragma omp parallel for schedule(dynamic,4)
-  for(int j=0;j<h;j++){
+  int rows=h;
+#ifdef GARDEN_DXR
+  groundEcho::Queue echoes;
+  momiji::PaintBatch paint;
+  pondRay::Batch folded;
+  pathflow::InterfaceBatch apron;
+  groundEcho::terraceEcho=cfg.shot==7&&n==4&&!cfg.quality&&getenv("GARDEN_TERRACE_ECHO");
+  groundEcho::summerEcho=cfg.shot==20&&n==6&&getenv("GARDEN_SUMMER_ECHO");
+  groundEcho::rockEcho=(cfg.shot==4||cfg.shot==8||cfg.shot==11||cfg.shot==17||cfg.shot==20)&&getenv("GARDEN_ROCK_ECHO");
+  groundEcho::woodEnabled=!getenv("GARDEN_CPU_WOOD_ECHO");
+  frameDX::Batch batch;
+  batch.setup(w,h,n,adaptive,(throughLens&&!rayPlan::opticalShot())||times.size()!=1,times.front().wind);
+  if(thinshadow::interval.deferToCamera())thinshadow::interval.project(batch.enabled);
+  rows=batch.rows;
+#endif
+  for(int first=0;first<h;first+=rows){
+   int endRow=min(first+rows,h);
+#ifdef GARDEN_DXR
+   batch.prepare(w,first,endRow,pattern,times.front().view);
+   if(!batch.enabled)rt.requireLiveWind();
+   bool splitPaths=folded.prepare(batch,w,first,pattern,times.front());
+   bool apronPaths=!throughLens&&apron.prepare(batch,w,first,pattern,times.front());
+   bool painted=paint.prepare(batch,w,first,pattern,times.front());
+   const bool bladeEcho=cfg.shot==13&&n==2&&getenv("GARDEN_BLADE_ECHO")&&!live.moving;
+   // In adaptive summer shots the stop decision uses the uncorrected base.
+   // Compare against the same sample budget with the option off.
+   const bool summerEcho=gpuBake::liveMirror&&(groundEcho::summerEcho||groundEcho::rockEcho);
+   const bool defer=batch.enabled&&(summerEcho||(!adaptive&&(bladeEcho||((cfg.shot==6||cfg.shot==7)&&n==4))))&&!cfg.quality&&
+                    getenv("GARDEN_EFFICIENCY")&&!getenv("GARDEN_CPU_GROUND_ECHO");
+   if(defer)echoes.reset(endRow-first);
+   batch.issueNext(endRow,h);
+   if(!batch.enabled)rt.requireLiveWind();
+   const double shadeStart=secs();
+#endif
+  size_t evaluated=0,used=0,saved=0,single=0,finished=0;
+  #pragma omp parallel for schedule(dynamic,4) reduction(+:evaluated,used,saved,single,finished)
+  for(int j=first;j<endRow;j++){
    for(int i=0;i<w;i++){
+#ifdef GARDEN_DXR
+    if(batch.enabled&&n>=4&&batch.taps==n){
+        auto* group=&batch.samples[((j-first)*w+i)*n];
+        if(group->fogged&&group->coherent&&group[1].coherent){
+            const auto& hit=group->hit;
+            float blue;memcpy(&blue,&hit.prim,4);
+            int idx=i+j*w;
+            int integrated=int(group[1].hit.v);
+            c[idx]=V(hit.u,hit.v,blue)*(cfg.exp/integrated);
+            z[idx]=hit.distance;coc[idx]=group[1].hit.u;
+            evaluated+=integrated;used+=integrated;saved+=n-integrated;++finished;
+            continue;
+        }
+    }
+    auto* queue=defer?&echoes.lines[j-first]:nullptr;
+    size_t beginEcho=queue?queue->size():0;
+    groundEcho::Request request;
+#endif
     mirrorLens::Reflection highlight;
     V color;float nearest=1e4f,blur=0,lum2=0;
     int sweptSamples=live.moving?swept::count(i,j):0;
@@ -85,11 +145,26 @@ struct Film : Image{
     int initial=max(n,sweptSamples);
     int take=initial;V acc[2];float ct[2]={},co[2]={};
     sensorTime::Variation coverage;
+    bool reduced=false;
+#ifdef GARDEN_DXR
+    if(batch.enabled&&!sweptSamples&&!throughLens&&!cfg.quality&&batch.taps==n){
+        const auto& head=batch.samples[((j-first)*w+i)*n];
+        if(head.coherent){
+            reduced=true;
+            take=frameDX::prelit(head.hit.instance)||n==2?1:2;
+            if((n==4||n==6)&&take==2&&batch.samples[((j-first)*w+i)*n+1].coherent){
+                take=1;++single;
+            }
+            saved+=n-take;
+        }
+    }
+#endif
     float refBlur=0;
     uint offset=pcg(uint(i)+uint(j)*39179u);
     bool tryPair=adaptiveLens&&!sweptSamples,canStop=tryPair;
     for(int k=0;k<take;++k){
      int a=tryPair?sensorTime::pairIndex(k,n,adaptive):k;
+     if(reduced&&k==1)a=n==4?3:2;
      bool extra=a>=initial;
      int tap=times.size()==1?0:sensorTime::tap(a,offset,n,adaptive,sweptSamples>0);
      const auto &slice=times.at(tap);
@@ -119,7 +194,37 @@ struct Film : Image{
      if(edges&&extra&&!sweptSamples)sample=sensorTime::quartet(offset,a-initial);
      V d=slice.view.ray(i+sample.x,j+sample.y);
      bool opticalFront=false;
-     Sample s=throughLens?finitePupil::expose(d,slice.view,opticalFront):primary(d,slice.view);
+#ifdef GARDEN_DXR
+     request.weight=0;
+     frameDX::primaryUsed=false;
+     if(batch.enabled&&a<batch.taps&&!sweptSamples){
+      if(painted){momiji::cached=paint.cache.data();momiji::colors=paint.output.data();}
+      frameDX::waves=batch.reflections.data();
+      frameDX::rockTable=batch.rockOutput.data();
+      frameDX::waterColorReady=batch.shadedWater;
+      frameDX::rippleHits=batch.usingWaves?batch.ripples.data():nullptr;
+      frameDX::bedColors=batch.beds.data();
+      frameDX::primaryUsed=true;
+      frameDX::current=&batch.samples[((j-first)*w+i)*batch.taps+a];
+      if(queue)groundEcho::pending=&request;
+     }
+#endif
+     Sample s=
+#ifdef GARDEN_DXR
+      apronPaths?apron.take(((j-first)*w+i)*n+a):
+      splitPaths?folded.take(((j-first)*w+i)*n+a):
+#endif
+      throughLens?finitePupil::expose(d,slice.view,opticalFront):primary(d,slice.view);
+#ifdef GARDEN_DXR
+     momiji::cached=nullptr;momiji::colors=nullptr;
+     frameDX::waves=nullptr;
+     frameDX::rockTable=nullptr;
+     frameDX::rippleHits=nullptr;
+     frameDX::bedColors=nullptr;
+     ++evaluated;used+=frameDX::primaryUsed;
+     frameDX::current=nullptr;
+     groundEcho::pending=nullptr;
+#endif
      if(!plate.data.empty())highlight.add(s.spec);
      V integrated=s.color;
      if(s.film.alpha>0.f)integrated=s.color*(1.f-s.film.alpha)+s.film.glow;
@@ -130,6 +235,12 @@ struct Film : Image{
      if(a==0)refBlur=b;
      int group=abs(b-refBlur)>max(.94f,1.83f*cam.scale)?1:0;
      if(throughLens)group=opticalFront?0:1;
+#ifdef GARDEN_DXR
+     if(queue&&!sweptSamples&&request.weight>0){
+        request.pixel=i+j*w;request.layer=group;
+        queue->push_back(request);
+     }
+#endif
      if(cfg.shot==19){
       group=s.z<.31f?0:1;
       float trans=1.f-s.film.alpha;
@@ -178,6 +289,20 @@ struct Film : Image{
     int idx=i+j*w;
     c[idx]=color*(cfg.exp/take);
     z[idx]=nearest;coc[idx]=blur/take;
+#ifdef GARDEN_DXR
+    if(queue&&beginEcho<queue->size()){
+        int foreground=-1;
+        if(ct[0]>0&&ct[1]>0){
+            float b0=co[0]/ct[0],b1=co[1]/ct[1];
+            if(abs(b1-b0)>.78f)foreground=b1<b0?1:0;
+        }
+        for(size_t k=beginEcho;k<queue->size();k++){
+            auto& e=(*queue)[k];
+            e.weight*=cfg.exp/(foreground<0?float(take):ct[e.layer]);
+            e.layer=e.layer==foreground;
+        }
+    }
+#endif
     if(!plate.data.empty()&&highlight.weight>0){
      highlight.finish(take,cfg.exp,coc[idx]);
      plate.data[idx]=highlight;
@@ -195,6 +320,17 @@ struct Film : Image{
    swept::time=.5f;
    filmMotion=-1;
    dewspectrum::phase=.5f;
+  }
+#ifdef GARDEN_DXR
+   if(finished&&getenv("GARDEN_METER"))fprintf(stderr,"AG_FILM_V1 pixels=%zu taps=%d\n",finished,n);
+   rayPlan::frame.cpuSamples+=secs()-shadeStart;
+   batch.drainNext();
+   if(!batch.enabled)rt.requireLiveWind();
+   rayPlan::frame.evaluated+=evaluated;rayPlan::frame.used+=used;rayPlan::frame.saved+=saved;rayPlan::frame.terraceSingle+=single;
+   if(defer&&!echoes.resolve(*this,times.front().wind)){
+       batch.enabled=false;rayPlan::frame.reason="fallback";rt.requireLiveWind();
+   }
+#endif
   }
  }
  // At exposed edges a thin lens can see surfaces that were hidden to
@@ -260,6 +396,27 @@ struct Film : Image{
   vector<V> final(w*h);
   int pad=(int)(88.f*cam.scale)+3;
   const auto rear=peel();
+#ifdef GARDEN_DXR
+  if(gpuBake::ready&&gpuBake::lensRequested()&&rear.empty()&&cover.size()==c.size()){
+   static_assert(sizeof(Coverage)==20 && sizeof(V)==12);
+   // Bound dispatch work, and keep extreme HDR inputs on the float CPU path.
+   float radius=0,peak=0;
+   #pragma omp parallel for reduction(max:radius,peak)
+   for(int i=0;i<w*h;++i){
+    radius=max(radius,max(abs(coc[i]),abs(cover[i].depth)));
+    peak=max(peak,max(c[i].hi(),cover[i].foreground.hi()));
+   }
+   if(radius<=86 && peak<=128){
+    try{
+     dxr::defocus(w,h,int(radius+1.5f),cam.scale,c.data(),coc.data(),cover.data(),final.data());
+     rayPlan::frame.gpuLens=true;
+    }catch(const std::exception& e){gpuBake::fail(e);}
+    if(gpuBake::ready){
+     edge.finish(final);c.swap(final);cover.clear();return;
+    }
+   }
+  }
+#endif
   HiddenBackground hidden;
   vector<float> mass(w*h);
   for(int layer=0;layer<5;layer++){

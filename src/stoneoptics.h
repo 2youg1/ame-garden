@@ -74,8 +74,12 @@ inline Rock dressed(const Surf& s, float px, V d, Reservoirs* readout=nullptr) {
     float isotropic=px*clamp(cosine+.24f,.25f,1.f);
     float reach=contact(q);
     bool frost=cfg.shot==22;
-    float cloud = fb3(p * 2.16f);
-    float stain = ss(.336f, .714f, fb(p * 8.37f) + .129f * (nn(p * 64.1f) - .43f) + .176f * (cloud - .46f));
+    uint grain=0;
+#ifdef GARDEN_DXR
+    grain=s.tileGrain;
+#endif
+    float cloud = grain?float((grain>>20)&511u)/511.f:fb3(p * 2.16f);
+    float stain = grain?float((grain>>10)&1023u)/1023.f:ss(.336f, .714f, fb(p * 8.37f) + .129f * (nn(p * 64.1f) - .43f) + .176f * (cloud - .46f));
     float caul = ss(.324f, .739f, fb(uv.x * 76.73f, uv.y * 11.42f) + .13f * (cloud - .42f));
     filmgrid::Water w{};
     if(frost){
@@ -130,11 +134,11 @@ inline Rock dressed(const Surf& s, float px, V d, Reservoirs* readout=nullptr) {
     float dist = reach;
     Body kind;
     if (terra || joint) {
-        auto cut=stonebed::cut(q,s.n,px,s.b,d);
+        auto cut=stonebed::cut(q,s.n,px,s.b,d,grain?s.patternBits:0);
         const auto& t=cut.ceramic;
         float damp=ss(.14f,.008f,dist)*(.271f+.67f*stain);
         float seam=cut.seam;
-        float speck=volume(p*134.9f)*.64f+volume(p*261.7f)*.36f;
+        float speck=grain?float(grain&1023u)/1023.f:volume(p*134.9f)*.64f+volume(p*261.7f)*.36f;
         float dark=ss(.267f,.086f,speck)*close;
         float talc=ss(.713f,.887f,speck)*close;
         float glaze=.771f+.212f*cloud+.119f*stain+.141f*s.b;
@@ -180,10 +184,10 @@ inline Rock dressed(const Surf& s, float px, V d, Reservoirs* readout=nullptr) {
             chips.tilt+=(lo.tilt+hi.tilt-chips.tilt*2.f)*k;
             chips.mica+=(lo.mica+hi.mica-chips.mica*2.f)*k;
         }
-        float line=fb3(p*V(33.603f,21.41f,24.15f));
-        float sheet=volume(p*V(89.27f,136.7f,77.21f)+V(.317f,1.32f,7.34f));
+        float line=grain&&s.patternBits?s.pattern(0):fb3(p*V(33.603f,21.41f,24.15f));
+        float sheet=grain&&s.patternBits?s.pattern(1):volume(p*V(89.27f,136.7f,77.21f)+V(.317f,1.32f,7.34f));
         float flute=nn(uv.x*113.f+caul,uv.y*2.81f+stain*.19f);
-        float salt=volume(p*387.17f);
+        float salt=grain&&s.patternBits?s.pattern(2):volume(p*387.17f);
         float iron=ss(.747f,.923f,sheet*.39f+line*.573f+stain*.103f);
         float pale=.992f+.079f*(line-.5f)+.101f*(sheet-.49f)+.046f*(flute-.51f);
         V core=marker?V(.653f,.661f,.653f):V(.586f,.558f,.501f);

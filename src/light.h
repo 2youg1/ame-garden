@@ -5,6 +5,12 @@
 #include "snowhorizon.h"
 #include "cloudburst.h"
 #include "dripwood.h"
+#ifdef GARDEN_DXR
+#include "dxr_bake.h"
+#endif
+#ifdef GARDEN_OPENCL
+#include "sun_opencl.h"
+#endif
 // Orthographic illumination maps. Secondary taps sample adjacent patches of the sky.
 struct Shadow{
  vector<float> depth;int size;V axis,h,v,c;float scale;
@@ -12,6 +18,20 @@ struct Shadow{
   size=res;axis=dir;scale=size/world;c=cfg.bakeCenter;
   h=ortho(axis)*scale;v=cross(axis,h);
   depth.resize(size*size);
+#ifdef GARDEN_DXR
+  if(gpuBake::sun(depth,size,c,h,v,axis,scale,world<5.f?1.56f:64.f))return;
+#endif
+#ifdef GARDEN_OPENCL
+  if(auto opt=getenv("GARDEN_GPU_SUN"); opt && string(opt)=="1"){
+   try{
+    static gpuSun::Pipeline pipeline;
+    pipeline.run(depth,size,c,h,v,axis,world<5.f?1.56f:64.f);
+    return;
+   }catch(const std::exception& e){
+    fprintf(stderr,"GPU sun unavailable (%s), using Embree.\n",e.what());
+   }
+  }
+#endif
   #pragma omp parallel for schedule(dynamic,16)
   for(int j=0;j<size;++j){
    float high=world<5.f?1.56f:64.f;
@@ -19,7 +39,7 @@ struct Shadow{
    for(int i=0;i<size;++i){
     V o=p+h*((i-(size-1)*.5f)/sq(scale));
     RTCRayHit r=rayhit(o,-axis,150);
-    rtcIntersect1(rt.world,&r);
+    rt.intersectWorld(&r);
     depth[j*size+i]=high-r.ray.tfar;
    }
   }
@@ -96,8 +116,12 @@ void bake(){
  }
  if(land.p.empty()&&wind.p.empty())return;
  float bias=cfg.bakeBias;int res=cfg.quality==0?1536:cfg.quality==1?3072:cfg.quality==2?4608:6144;
+ int farSize=cfg.quality==0?768:cfg.quality==1?1360:2048;
+#ifdef GARDEN_DXR
+ gpuBake::start(res,farSize);
+#endif
  sunMap.init(res,cfg.sun,cfg.bakeSize);
- outerMap.init(cfg.quality==0?768:cfg.quality==1?1360:2048,cfg.sun,142);
+ outerMap.init(farSize,cfg.sun,142);
  logtime("sun");
  air.bake(cfg.quality);
  for(unsigned int k=0;k<species.size();k++){
@@ -122,6 +146,10 @@ void bake(){
  logtime("sprays");
  for(Mesh*mesh:{&land,&wind,&arbour}){
   Mesh &m=*mesh;
+  int rays=cfg.quality==0?3:cfg.quality>1?17:8;
+#ifdef GARDEN_DXR
+  auto gpuAO=gpuBake::ambient(m,rays);
+#endif
   #pragma omp parallel for schedule(dynamic,512)
   for(int j=0;j<(int)m.p.size();j++){
    Attr &a=m.at[j]; V p=m.p[j];if(m.moving)p+=.5f*(m.q[j]-p);
@@ -137,8 +165,14 @@ void bake(){
     a.sun*=s;
     continue;
    }
+#ifdef GARDEN_DXR
+   if(!gpuAO.empty()){
+    a.ao*=gpuAO[j];
+    a.sun*=s;
+    continue;
+   }
+#endif
    float o=0;
-   int rays=cfg.quality==0?3:cfg.quality>1?17:8;
    float seed=2.3f*nn(p*1.43f);
    for(int i=0;i<rays;i++){
     V d=sphere(2.399963f*i+seed,.045f+.932f*((i+.5f)/rays));
@@ -150,10 +184,35 @@ void bake(){
   }
  }
  logtime("ambient");
+#ifdef GARDEN_DXR
+ if(gpuBake::ready&&!gpuBake::cache->hit){
+  logtime("DXR sun, sky and ambient complete");
+  gpuBake::cache->save();
+ }
+ if(!climate::terraceView(cfg.shot))gpuBake::finishBake();
+#endif
+#ifdef GARDEN_DXR
+ // Cached lighting skips the DXR scene. Prebuild large static meshes while
+ // CPU light transport is reading the same immutable triangles. Join here
+ // before any pose, vertex or instance update for the first exposure.
+ std::future<void> warm;
+ if(cfg.shot!=0&&!rayPlan::opticalShot()&&gpuBake::ready&&gpuBake::lightHit&&getenv("GARDEN_SESSION")&&gpuBake::automatic()){
+  try{
+   float time=rayhit(O,Y).ray.time;
+   warm=std::async(std::launch::async,[time](){omp_set_num_threads(2);gpuBake::buildWorld(time);});
+  }catch(const std::exception& e){gpuBake::fail(e);}
+ }
+#endif
  diffuse::grid.bake(cfg.quality);
  bankbloom::bake();
  rainlight::room.bake(cfg.quality);
  leafsky::bake(cfg.quality);
+#ifdef GARDEN_DXR
+ if(climate::terraceView(cfg.shot)){
+  if(gpuBake::ready)rainCache::bind(gpuBake::cache->key);
+  gpuBake::finishBake();
+ }
+#endif
  rainbed::siteWater.build(cfg.quality);
  // Compute the angular return of the wet floor before lighting
  // the underside of the eaves. Its diffuse albedo alone loses the sky.
@@ -163,6 +222,12 @@ void bake(){
  thinshadow::bake(cfg.quality);
  capfocus::bake(cfg.quality);
  lamina::bake(cfg.quality);
+#ifdef GARDEN_DXR
+ if(warm.valid()){
+  try{warm.get();logtime("DXR persistent scene prepared");}
+  catch(const std::exception& e){gpuBake::fail(e);}
+ }
+#endif
 }
 inline float fastSun(V p){
  return sunMap.depth.empty()?1:selectedSun(p,cfg.bakeBias*1.05f,2.4f);
@@ -209,7 +274,7 @@ inline V sky(V d,V at=cam.pos){
  c+=V(1.22f,1.20f,.92f)*cfg.sunshine*(v*2+pow8(v)*4+pow8(pow8(v))*15);
  return c*cfg.sky;
 }
-inline V fog(V c,V d,float dist,V p){
+inline V fog(V c,V d,float dist,V p,float* transmission=nullptr,uint spray=0){
  float a=cfg.fog*min(128.f,dist);
  if(cfg.shot==22){
   // More open air beneath the eaves. Integrate the path through the
@@ -228,9 +293,12 @@ inline V fog(V c,V d,float dist,V p){
  float rim=pow4(sat(dot(d,cfg.skyPoint)));
  float m=.71f+.27f*nn(p.x*.18f+cfg.t*.031f,p.z*.18f+.24f*p.y);
  float trans=expf(-a*m*(.75f+rim*.97f));
+ if(transmission)*transmission=trans;
  V col=cfg.haze*(.68f+.27f*rim+max(d.y,0.f)*.57f);
  col+=V(.22f,.25f,.16f)*rim*cfg.sunshine*.14f;
- if(cfg.shot==8&&dist>8.5f){
+ if(cfg.shot==8&&dist>8.5f&&spray){
+  c=mix(c,V(.227f,.418f,.474f),float((spray>>21)&255u)/255*(.76f+.21f*rim));
+ }else if(cfg.shot==8&&dist>8.5f){
   // A thin layer of spray drifts over the colder water. Integrate in
   // world space to keep the veil attached to the pond as the eye moves.
   V q=p-d*dist;
@@ -250,7 +318,10 @@ inline V fog(V c,V d,float dist,V p){
  if(cfg.shot==11){
   trans=expf(-a*(.387f+.41f*m)*(.71f+rim*.78f));
   col=mix(col,V(.149f,.327f,.331f),.56f*ss(2.38f,8.f,p.z));
-  c=squall::spray(c,p,d,dist);
+  if(spray){
+   float warm=float((spray>>17)&15u)/15;
+   c=mix(c,mix(V(.151f,.317f,.331f),V(.139f,.247f,.266f),warm),float((spray>>21)&255u)/255);
+  }else c=squall::spray(c,p,d,dist);
  }
  if(spillway::active()){
   trans=expf(-a*m*(.497f+rim*.917f));

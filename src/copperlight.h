@@ -118,6 +118,13 @@ inline V shootColor(const Surf&s,V d,float dist,int depth){
   // The bright region is finite. A nearby stem or another drop can
   // block it. Reflected sky is filtered by the cuticle's roughness.
   V start=s.p+n*.000026f;
+#ifdef GARDEN_DXR
+  if(cfg.shot==13&&s.echo){
+   float weight=fres*(.17f+.758f*wetness)*(.624f+.376f*mask);
+   *s.echo={start,reflection,environment,weight,swept::time,0,0,false,false,cone,mask,.277f+.35f*wetness};
+  }else
+#endif
+  {
   auto r=rayhit(start,reflection,125,.000022f);
   if(cast(r)){
    Surf hit(r,start,reflection);
@@ -125,6 +132,7 @@ inline V shootColor(const Surf&s,V d,float dist,int depth){
    environment=mix(environment,minc(value,V(1.72f)),.277f+.35f*wetness);
   }else if(reflection.y>.0f)environment=sky(reflection);
   environment+=reflectionLights::lamp(start,reflection,r.ray.tfar,cone)*mask;
+  }
  }
  V gloss=environment*(fres*(.17f+.758f*wetness)*(.624f+.376f*mask));
  float sun=sat(dot(cfg.sun,reflection));
@@ -196,7 +204,7 @@ inline V copperLight(const Surf&s,V d,float dist,int depth){
  wash+=V(1.16f,1.09f,.74f)*(.014f*key+.77f*pow8(key))*wetness*(.19f+.81f*open);
  if(depth==0&&(p-roofPoint(1.76f,.628f)).len2()<.019f){
   RTCRay r=rayhit(p+Y*.00036f,(Y*.9f+cfg.sun*.4f).unit(),.032f,.00028f).ray;
-  rtcOccluded1(rt.world,&r);
+  rt.occludeWorld(&r);
   if(r.tfar<0)wash*=.67f;
  }
  float bloom=ss(.37f,.82f,fb(x*4.26f,z*4.63f)+.13f*(frost-.34f));

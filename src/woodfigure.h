@@ -849,7 +849,18 @@ inline V lit(const Piece& stock, const Surf& s, V d, float px, int depth, Balanc
         float spec = sorption::fresnel(sat(-dot(mat.clear, d)), dielectric::green);
         V bounce = reflect(d, mat.clear);
         if (dot(bounce, s.n) > .004f) {
-            V echo = mirrorRay(p + s.n * .0003f, bounce, depth, glow * .31f);
+            V origin=p+s.n*.0003f;
+            V echo=glow*.31f;
+#ifdef GARDEN_DXR
+            // Only defer the linear gloss path. Support tint and water
+            // beads depend on the actual reflected radiance.
+            if(s.echo && groundEcho::woodEnabled && !meter && !witness &&
+               !(caps(stock)&&stock.role==Cut::Support) && mat.head.coverage<=0){
+                float weight=spec*(.83f+.17f*ao)*mat.film*(.264f+.733f*smoothing);
+                *s.echo={origin,bounce,echo,weight*(1.f-sat(end.part)),swept::time,0,0,true};
+            }else
+#endif
+            echo=mirrorRay(origin,bounce,depth,echo);
             V wet = echo * (spec * (.83f + .17f * ao));
             gloss = mix(gloss, wet, mat.film * (.264f + .733f * smoothing));
         }

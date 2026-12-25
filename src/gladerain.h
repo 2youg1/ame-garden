@@ -44,10 +44,11 @@ inline V opening(V p,V d,float angle){
     }
     return O;
 }
-inline Return gather(V p,V d,float angle){
+inline Return gather(V p,V d,float angle,const RTCRayHit* known=nullptr){
     float water=d.y<-.001f&&p.y>0?-p.y/d.y:1.e5f;
     auto ray=rayhit(p,d,min(water,85.f),.0037f);
-    if(!cast(ray)){
+    if(known)ray=*known;
+    if(known?ray.hit.geomID==RTC_INVALID_GEOMETRY_ID:!cast(ray)){
         if(d.y>0)return {daylight(p,d,angle),O,O};
         if(water<71.f){
             V q=p+d*water;

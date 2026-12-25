@@ -1,3 +1,62 @@
+# 青時雨 · Ame Garden DXR
+
+**Windows 体验版 · Build 205 · Blender 插件 2.5.0**
+
+[下载 Windows 体验版](https://github.com/toujiaozz/ame-garden/releases) · [从源码构建](docs/dxr/build.md) · [移植架构](docs/dxr/design.md) · [720p 画质抽测](docs/dxr/comparison.md) · [1080p 连续帧测试](docs/dxr/sequence.md)
+
+这是基于 [2youg1 的《青時雨》](https://github.com/2youg1/ame-garden) 开发的非官方移植版。你可以在 Blender 里沿着原片的 **24 个分镜、4,350 帧运镜**穿过庭院，查看枝叶遮挡，复制一台相机重新构图，再按 `F12` 渲染。
+
+![Blender 工作台，镜头 00 枫叶的第 1 帧。左侧是植被实体视口，右侧是镜头选择与视口精度。](docs/dxr/ui-shots.png)
+
+*镜头 00「枫叶」的实体视口。右侧可切换分镜、播放全片或复制原运镜。点击截图可放大查看。*
+
+## 从 Blender 到第一张渲染图
+
+1. 从 [Releases](https://github.com/toujiaozz/ame-garden/releases) 的 **Assets** 下载文件名包含 `Windows-x64` 的 ZIP，完整解压到可写目录。GitHub 自动生成的 `Source code` 不含可执行程序。
+2. 在 Blender 5.3.1 的 **编辑 → 偏好设置 → 插件 → 从磁盘安装** 中选择 `ame_garden_dxr.py` 并启用。已有同名插件时，先备份并停用旧版。
+3. 打开包内的 `Ame-Garden-Viewport-205.blend`。在 **渲染属性 → 青時雨 / 205** 或 3D 视图的 **N → 雨庭** 中点击「绑定当前工程目录」，核对路径后确认。
+4. 选 **17 对岸 → 中点**，按空格预览运镜。按 `F12` 渲染当前帧，再到「诊断」查看实际求交路径和耗时。首次渲染需要建场。
+
+## 工作台的六个页面
+
+| 页面 | 可以做什么 |
+| --- | --- |
+| **镜头** | 点击编号切换分镜，跳到首帧、四分位、中点或末帧。「全片」以 24 fps 串联所有镜头。「相机视图」回到取景框。「复制原运镜为可编辑相机」会复制相机和动画，保留原轨迹。 |
+| **画面** | 打开「启用画面覆盖」，再逐项勾选曝光、补光、颗粒、降雨、雨丝可见度、水面波纹、反射强度、对焦距离和光圈半径。关闭覆盖可保留数值，恢复原片设置。 |
+| **渲染** | 分别选择渲染后端、资产精度和采样品质。可指定显卡、每批光线数上限，或复用场景以减少连续试拍的建场时间。 |
+| **输出** | 选择 540p、720p、1080p 或 4K，设置输出比例、起止帧、步长和文件路径。可一键设置当前镜头的 16 位 PNG 序列路径。渲染动画前先返回分镜，检查范围和覆盖选项。 |
+| **对比** | 用 A、B 两个槽位保存镜头、帧号、画面和渲染参数，查看差异并切换重渲。槽位随工程保存，不含渲染图片、相机数据、关键帧或输出设置。 |
+| **诊断** | 检查基础文件和画幅，查看上次渲染是否复用场景、实际求交路径、显存及 GPU 分项计时。可复制诊断、释放场景内存，体验包移动后也可在这里重新绑定。 |
+
+**试一次 A/B 对比**　选好机位并保存 A，在「画面」里只勾选降雨和雨丝可见度，调整后保存 B。分别应用 A 和 B，再按 `F12`，就能在相同构图下比较雨幕变化。
+
+## 视口精度与最终渲染
+
+拖动时间轴时如果卡顿，先把「镜头」里的**视口精度**调到「流畅」。它只改变 Blender 显示的植被数量。还可以选关闭植被、树干、标准、精细或自定义实例间隔，并单独显示树冠、灌草和近景枝叶。
+
+![镜头 17 对岸的庭院视口与高级设置，资产精度菜单列出原始完整、均衡、精简和自定义 LOD。](docs/dxr/ui-render.png)
+
+*镜头 17「对岸」。图中展开的「资产精度」会改变最终渲染使用的植被，可能影响阴影和水面倒影。*
+
+| 渲染设置 | 选项 | 如何选择 |
+| --- | --- | --- |
+| 渲染后端 | 原版 CPU、DXR 混合、GPU 优先 | 原版 CPU 用于对照。DXR 混合保留更多 CPU 着色，GPU 优先会在支持的镜头启用更多 GPU 路径。 |
+| 资产精度 | 原始完整、均衡、精简、自定义 LOD | 试拍可用精简。检查树影和倒影时切回原始完整。自定义可调画外与远景保留率、远景起点和叶片简化。 |
+| 渲染品质 | 快速预览、效率、保真、自定义采样 | 快速预览用 2 采样，效率档按镜头分配，保真用 10 采样。自定义可手动指定采样数和品质。 |
+
+### DXR 移植到了哪一步？
+
+`F12` 调用原项目的 C++ 渲染器。移植版使用 DirectX 12 DXR 和计算着色器加速部分主光线、反射、雨滴光路、雾化及景深处理。CPU 仍负责建场、部分模拟、前景求交和着色。具体路径取决于镜头、机位和采样设置。
+
+在渲染属性下方展开 **高级设置与详细统计**，可查看主光线流水线、植被网格复用、自适应着色、反射与雨滴等开关。建议先保留默认值。主光线设为「自动」时，关闭「复用场景」会切回 CPU 求交。自选机位也可能停用部分优化。
+
+- **视口边界**　静态植被用于构图，风、雪、雨滴和水波没有逐帧复刻。新增的 Blender 网格、灯光和材质节点目前不会传入 DXR。
+- **测试环境**　Windows x64、Blender 5.3.1、Radeon RX 6800 XT 16 GB。GPU 路径需要 DXR 1.1 和 Shader Model 6.5，尚未在 NVIDIA 或 Intel 显卡上实测。
+
+**English** · This unofficial Windows port adds optional DXR acceleration and a Blender camera workbench to the original C++ renderer. Download the Windows ZIP from [Releases](https://github.com/toujiaozz/ame-garden/releases), install the included add-on, open the bundled scene and click **Connect package**. Press Space to preview camera motion or F12 to render a still. The original project README follows.
+
+---
+
 # 青時雨 · Aoshigure
 
 **跟着一滴水，走过新宿御苑的梅雨和初雪。**

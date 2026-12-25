@@ -5,6 +5,9 @@
 #include "raindisk.h"
 #include <algorithm>
 #include <limits>
+#ifdef GARDEN_DXR
+#include "rain_cache.h"
+#endif
 
 // A shower in the garden is generated in fixed world cells. Rain falling
 // on a roof or a tree ends there. In the second case, some water later
@@ -54,6 +57,12 @@ struct Ledger {
 struct Field {
     vector<Flight> motion;
     vector<vector<uint>> bins;
+#ifdef GARDEN_DXR
+    struct Range{int first,last;};
+    vector<Range> windows;
+    mutable int bin=-1;
+    mutable vector<uint> activeIds;
+#endif
     Ledger water;
     float first=0,last=0;
     uint64_t contacts=0;
@@ -70,12 +79,12 @@ struct Field {
         auto hit=rayhit(f.start,f.terminal,far,t0);
         // Two iterations account for wind deflection during the fall.
         hit.ray.time=climate::garden.gust((f.release+f.inverse(min(far,t0+.36f))-climate::garden.start)/climate::garden.rate);
-        rtcIntersect1(rt.world,&hit);
+        rt.intersectWorld(&hit);
         if(hit.hit.geomID==RTC_INVALID_GEOMETRY_ID)return {WATERLENS,far,false};
         if(hit.hit.geomID==1&&hit.hit.instID[0]==RTC_INVALID_GEOMETRY_ID){
             auto refine=rayhit(f.start,f.terminal,far,t0);
             refine.ray.time=climate::garden.gust((f.release+f.inverse(hit.ray.tfar)-climate::garden.start)/climate::garden.rate);
-            rtcIntersect1(rt.world,&refine);
+            rt.intersectWorld(&refine);
             hit=refine;
             if(hit.hit.geomID==RTC_INVALID_GEOMETRY_ID)return {WATERLENS,far,false};
         }
@@ -251,6 +260,13 @@ struct Field {
     void build(){
         auto& garden=climate::garden;
         first=garden.start-.25f;last=garden.start+garden.rate*countFrames(cfg.shot)/24.f+.25f;
+#ifdef GARDEN_DXR
+        rainCache::Store cache;
+        bool cached=false;
+        try{cache.open();cached=cache.read(motion,water);}
+        catch(const std::exception& e){fprintf(stderr,"Rain cache read skipped: %s\n",e.what());}
+        if(!cached){
+#endif
         vector<vector<Flight>> rows(2*span);
         vector<vector<Catch>> falls(2*span);
         #pragma omp parallel for schedule(dynamic,1)
@@ -264,6 +280,16 @@ struct Field {
             vector<Flight>().swap(rows[j]);
         }
         discharge(roof);
+#ifdef GARDEN_DXR
+        logtime("rain paths complete");
+        try{cache.save(motion,water);}
+        catch(const std::exception& e){fprintf(stderr,"Rain cache write skipped: %s\n",e.what());}
+        }
+        const char* mode=getenv("GARDEN_MODE");
+        bool lazy=mode&&string(mode)!="original";
+        windows.clear();bin=-1;
+        if(lazy)windows.resize(motion.size());
+#endif
         bins.clear();bins.resize(2+int(ceilf((last-first)/interval)));
         size_t shed=0,drips=0;contacts=0;
         for(uint i=0;i<motion.size();i++){
@@ -273,6 +299,9 @@ struct Field {
             int a=max(0,flint((s.release-first-.052f)/interval));
             float trail=s.material==WATERLENS||s.material==PATHPOOL?1.43f:.214f;
             int b=min(int(bins.size())-1,flint((s.end()-first+trail)/interval));
+#ifdef GARDEN_DXR
+            if(lazy){windows[i]={a,b};continue;}
+#endif
             for(int j=a;j<=b;j++)bins[j].push_back(i);
         }
         ready=true;
@@ -282,6 +311,19 @@ struct Field {
     }
     const vector<uint>& now(float clock)const{
         int i=clamp(flint((clock-first)/interval),0,int(bins.size())-1);
+#ifdef GARDEN_DXR
+        // The two consumers ask for the same time bin. Keep the original
+        // event order without allocating one index per path per film frame.
+        if(!windows.empty()){
+            if(bin!=i){
+                activeIds.clear();
+                for(uint k=0;k<windows.size();k++)
+                    if(windows[k].first<=i&&i<=windows[k].last)activeIds.push_back(k);
+                bin=i;
+            }
+            return activeIds;
+        }
+#endif
         return bins[i];
     }
 };

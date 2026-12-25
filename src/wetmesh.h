@@ -1,5 +1,8 @@
 #pragma once
 #include "filmcache.h"
+#ifdef GARDEN_DXR
+#include "dxr.h"
+#endif
 // Reconstruct subframes from the narrow-band film cache. Millimetres
 // throughout. The wall is y=0. Keeping part of a cell behind it lets
 // the glass intersect the actual leaf instead of leaving a bright gap.
@@ -58,6 +61,7 @@ struct Field {
  void regularize(int passes=3){
   vector<float>temp=phi;
   for(int r=0;r<passes;r++){
+   #pragma omp parallel for schedule(static) if(size()>262144)
    for(int k=1;k<nz-1;k++)for(int j=0;j<ny-1;j++)for(int i=1;i<nx-1;i++){
     int a=id(i,j,k);
     float x=phi[a+1]+phi[a-1]+phi[a+nxy]+phi[a-nxy]-4*phi[a];
@@ -147,18 +151,77 @@ struct Body {
   }
  }
  void extract(const Field&f,bool accurate=true,bool clipped=false){
+  double t0=secs();
   target=f.bulk;
   float offset=0,previous=0,lowLimit=-.77f,highLimit=.77f;
   double lastError=0;
   int skip[8]={0,1,f.nx,1+f.nx,f.nxy,f.nxy+1,f.nxy+f.nx,f.nxy+f.nx+1};
   vector<int> cubes;
+  // Slice-local lists retain the original order when joined. Mesh indices
+  // and the summation order must stay stable under a different thread count.
+  vector<vector<int>> slices(f.nz);
+  #pragma omp parallel for schedule(static) if(f.size()>262144)
   for(int k=1;k<f.nz-2;k++)for(int j=0;j<f.ny-2;j++)for(int i=1;i<f.nx-2;i++){
    int first=f.id(i,j,k);
    if(abs(f.phi[first])>2.66f)continue;
    float low=10,high=-10;
    for(int a:skip){float v=f.phi[first+a];low=min(low,v);high=max(high,v);}
-   if(low<.81f&&high>-.81f)cubes.push_back(first);
+   if(low<.81f&&high>-.81f)slices[k].push_back(first);
   }
+  size_t candidates=0;
+  for(auto& s:slices)candidates+=s.size();
+  cubes.reserve(candidates);
+  for(auto& s:slices)cubes.insert(cubes.end(),s.begin(),s.end());
+  double t1=secs();
+#ifdef GARDEN_DXR
+  // Predict the offset without allocating meshes for intermediate iterates.
+  // Keep the original exact CPU measure and convergence gate below.
+  if(dxr::canWetMeasure()&&!clipped&&cubes.size()>=4096&&cubes.size()<=1048576){
+   try{
+    auto before=dxr::timing();
+    vector<dxr::WetCell> cells(cubes.size());
+    vector<dxr::Flux> sums(cubes.size());
+    #pragma omp parallel for schedule(static)
+    for(int i=0;i<int(cubes.size());i++){
+     auto& cell=cells[i];int a=cubes[i];
+     auto p=f.point(a);
+     for(int k=0;k<3;k++)cell.origin[k]=p[k];
+     for(int k=0;k<4;k++)cell.support[k]=f.support(a+skip[(k&1)+4*(k>>1)]);
+     for(int k=0;k<8;k++)cell.phi[k]=f.phi[a+skip[k]];
+    }
+    float trial=0,lo=-.77f,hi=.77f,prev=0;
+    double last=0;
+    int rounds=0;
+    for(int r=0;r<10;r++){
+     // Only iso changes during this loop. No other image pass may interleave.
+     unsigned partial=dxr::wetMeasure(cells.data(),sums.data(),unsigned(cells.size()),f.spacing,trial,minPhi,r>0);
+     double vol=0,surface=0;
+     for(unsigned k=0;k<partial;k++){vol+=sums[k].volume;surface+=sums[k].area;}
+     if(!(vol>0&&surface>0&&std::isfinite(vol+surface)))break;
+     double error=vol-target;
+     rounds++;
+     if(abs(error)<target*(accurate?(f.interior.empty()?.000019:.0000021):.00029)){
+      offset=trial;break;
+     }
+     if(error>0)lo=trial;else hi=trial;
+     double slope=surface*f.spacing*(accurate?2:1);
+     if(r&&abs(prev-trial)>.0000009f){
+      double secant=(error-last)/(prev-trial);
+      if(secant>.25*slope)slope=secant;
+     }
+     float next=trial+float(error/slope);
+     prev=trial;last=error;
+     trial=next<=lo||next>=hi?.5f*(lo+hi):next;
+    }
+    if(getenv("GARDEN_METER")){
+     auto after=dxr::timing();
+     fprintf(stderr,"AG_WET_V1 cells=%zu iterations=%d offset=%.9g wet_upload=%llu wet_read=%llu\n",
+             cells.size(),rounds,offset,after.uploadBytes-before.uploadBytes,after.readBytes-before.readBytes);
+    }
+   }catch(const std::exception& e){offset=0;fprintf(stderr,"WetMeasure fallback: %s\n",e.what());}
+  }
+#endif
+  double t2=secs();
   // Share every edge, including the three face diagonals and the body
   // diagonal used by the six compatible tetrahedra in each cell.
   // The cubes are ordered by increasing z. Only the current and next
@@ -219,6 +282,9 @@ struct Body {
    }
    measure();
    iso=offset;
+#ifdef GARDEN_DXR
+   if(dxr::canWetMeasure()&&getenv("GARDEN_METER"))fprintf(stderr,"AG_VOLUME_V1 pass=%d actual=%.10g target=%.10g\n",passes,volume,target);
+#endif
    if(clipped&&(!(volume>.00000001&&area>.00000001)||abs(offset)>.229f))break;
    if(!(volume>0&&area>0))throw std::runtime_error("Empty wetting mesh");
    double error=volume-target;
@@ -236,6 +302,11 @@ struct Body {
    if(proposal<=lowLimit||proposal>=highLimit)proposal=.5f*(lowLimit+highLimit);
    previous=offset;lastError=error;offset=proposal;
   }
+#ifdef GARDEN_DXR
+  if(getenv("GARDEN_METER")&&dxr::canWetMeasure())
+   fprintf(stderr,"AG_MESH_V1 grid=%d candidate=%.6f solve=%.6f extraction=%.6f vertices=%zu faces=%zu\n",
+           f.size(),t1-t0,t2-t1,secs()-t2,pts.size(),faces.size());
+#endif
  }
 };
 }

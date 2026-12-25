@@ -1,4 +1,5 @@
 #pragma once
+#include "sky_grid.h"
 // Directional skylight field in world space. Each probe integrates open sky and indirect diffuse light.
 // The local geometry pass resolves contact shadows at smaller scales.
 struct Irr {
@@ -12,10 +13,13 @@ struct Air{
  int w=0,h=0,d=0;vector<Irr> map;
  V base={-47.f,-.92f,-48.f};float per=1;
  void bake(int quality){
-  per=quality==0?.77f:quality==1?1.29f:1.73f;
-  w=int(89*per);h=int(24*per);d=int(76*per);
+  SkyGrid grid(quality);
+  per=grid.per;w=grid.w;h=grid.h;d=grid.d;
   map.resize(w*h*d);
-  int n=quality==0?8:quality==1?18:26;
+  int n=grid.samples;
+#ifdef GARDEN_DXR
+  auto hits=gpuBake::sky(grid,base);
+#endif
   #pragma omp parallel for schedule(dynamic)
   for(int k=0;k<d;k++)for(int j=0;j<h;j++)for(int i=0;i<w;i++){
    V p=base+V(i,j,k)/per;
@@ -23,14 +27,24 @@ struct Air{
    Irr a;float seed=hashf(id)*tau;
    for(int r=0;r<n;r++){
     V dir=sphere(2.399963f*r+seed,(.5f+r)/n*.941f+.052f);
-    auto ray=rayhit(p,dir,30,.082f);
-    rtcIntersect1(rt.world,&ray);
-    float dist=ray.ray.tfar;
+    float dist;bool found,plant;
+#ifdef GARDEN_DXR
+    if(!hits.empty()){
+     float t=hits[id*n+r];
+     dist=abs(t);found=dist<30.f;plant=t<0;
+    }else
+#endif
+    {
+     auto ray=rayhit(p,dir,30,.082f);
+     rt.intersectWorld(&ray);
+     dist=ray.ray.tfar;found=ray.hit.geomID!=RTC_INVALID_GEOMETRY_ID;
+     plant=ray.hit.instID[0]!=RTC_INVALID_GEOMETRY_ID;
+    }
     float value=.29f*ss(-.41f,4.2f,dist)+.42f*ss(.37f,17,dist)+.29f*ss(9,30,dist);
     float scatter=0;
-    if(ray.hit.geomID!=RTC_INVALID_GEOMETRY_ID){
+    if(found){
      V hit=p+dir*dist;
-     if(ray.hit.instID[0]!=RTC_INVALID_GEOMETRY_ID){
+     if(plant){
       scatter=.28f+selectedSun(hit,.064f,1.51f)*.71f;
      }else if(dist>1.53f)scatter=.17f;
      value+=.13f*scatter;

@@ -37,7 +37,7 @@ inline Fall trajectory(){
     float height=1.94f;
     auto ray=rayhit(target,-d,3.22f,.0027f);
     if(rt.world){
-        rtcIntersect1(rt.world,&ray);
+        rt.intersectWorld(&ray);
         if(ray.hit.geomID!=RTC_INVALID_GEOMETRY_ID)
             height=std::max(.007f,ray.ray.tfar-radius);
     }

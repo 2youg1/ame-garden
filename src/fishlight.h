@@ -150,7 +150,7 @@ inline V thinFin(const Surf&fin,V rgb,V ray,V water){
 }
 // Ray-marched extinction is integrated exactly between the surface and the first
 // submerged intersection. The suspended load differs in the shoal and shallows.
-inline V transmittedPond(V p,V d,V n,V reflection,float blend,float light,float &focusZ,float dist){
+inline V transmittedPond(V p,V d,V n,V reflection,float blend,float light,float &focusZ,float dist,const float* masks,float bedDepth){
  const bool close=cfg.shot==15,grazing=cfg.shot==10;
  if(grazing){
   auto split=dielectric::split(d,n,1.f/dielectric::green);
@@ -189,19 +189,26 @@ inline V transmittedPond(V p,V d,V n,V reflection,float blend,float light,float 
  float spec=ss(.74f,.96f,dot(rr,cfg.sun));
  float fres=.031f+.87f*pow5(sat(1+dot(d,n)));
  float fraction=sat((.28f-.132f*polarized+.77f*fres)*cfg.reflectance);
- float natural=fb(p*2.17f+V(.04f*cfg.clock,0,0));
+ // The volumetric path replaces the analytic water colour. Only a
+ // translucent fin still needs its background on that path.
+ float natural=0,blue=0;
+ V water,sky;
+ auto background=[&](){
+ natural=fb(p*2.17f+V(.04f*cfg.clock,0,0));
  float skyPool=ss(.19f,.81f,natural);
  float cloud=fb(p*1.71f+V(cfg.clock*.058f,0,0)+V(.82f,0,.61f));
- float blue=ss(.22f,.71f,cloud);
- V water=mix(V(.0018f,.011f,.019f),V(.013f,.145f,.109f),skyPool);
+ blue=ss(.22f,.71f,cloud);
+ water=mix(V(.0018f,.011f,.019f),V(.013f,.145f,.109f),skyPool);
  water*=.49f+.76f*blue;
- V sky=V(.064f,.223f,.204f)*sq(blue)*(.17f+.83f*skyPool);
- float worldDepth=grazing?.96f:riverbed::reach(p,ray,close?-.56f:-.785f);
+ sky=V(.064f,.223f,.204f)*sq(blue)*(.17f+.83f*skyPool);
+ };
+ if(!shallow)background();
+ float worldDepth=shallow&&bedDepth>0?bedDepth:riverbed::reach(p,ray,close?-.56f:-.785f);
  RTCRayHit r=rayhit(p,ray,worldDepth,.000021f,2);
  if(!grazing)rtcIntersect1(rt.actor,&r);
  float distance=worldDepth;
  V scatter;
- float brightness=ss(.21f,.79f,fb(p*2.76f+V(cfg.clock*.071f,0,0)));
+ float brightness=masks?masks[3]:ss(.21f,.79f,fb(p*2.76f+V(cfg.clock*.071f,0,0)));
  V sparkle;
  bool body=false;
  if(r.hit.geomID!=RTC_INVALID_GEOMETRY_ID&&under.mat[r.hit.primID].kind==SILT){
@@ -251,7 +258,7 @@ inline V transmittedPond(V p,V d,V n,V reflection,float blend,float light,float 
   }else{
    body=true;
    scatter=fishLight(fish,ray);
-   if(fish.k==KOIFIN)scatter=thinFin(fish,scatter,ray,water);
+   if(fish.k==KOIFIN){if(shallow)background();scatter=thinFin(fish,scatter,ray,water);}
    RTCRay shadow=rayhit(fish.p,up,-fish.p.y/up.y,.00028f,2).ray;
    rtcOccluded1(rt.actor,&shadow);
    scatter*=shadow.tfar<0?.71f:1.f;
@@ -288,14 +295,7 @@ inline V transmittedPond(V p,V d,V n,V reflection,float blend,float light,float 
   scatter*=occlusion;
   }
  }else if(grazing)scatter=water;
- float absorption=close?.97f:1.21f;
- V od=V(3.56f,2.08f,1.87f)*distance*absorption;
- V trans=V(expf(-od.x),expf(-od.y),expf(-od.z));
- if(body)trans*=V(1.21f,1.15f,1.05f);
- V color=water*(V(1)-minc(trans,V(1)))*(1-.54f*shadowVolume)+scatter*trans;
- color+=sky*(.19f+.23f*ss(.02f,.36f,distance))*(1-.746f*shadowVolume)+sparkle;
- color+=V(.002f,.021f,.029f)*(.29f+.66f*natural);
- V tint=close?V(1.11f,1.06f,.93f):V(.91f,.97f,1.06f);
+ V color;
  if(shallow){
   color=shoalLight::column(p,ray,distance,scatter)+sparkle;
   if(plates::pass==plates::Through)return color;
@@ -308,6 +308,14 @@ inline V transmittedPond(V p,V d,V n,V reflection,float blend,float light,float 
   }
   color=mix(color,skyRadiance,ratio);
  }else{
+ float absorption=close?.97f:1.21f;
+ V od=V(3.56f,2.08f,1.87f)*distance*absorption;
+ V trans=V(expf(-od.x),expf(-od.y),expf(-od.z));
+ if(body)trans*=V(1.21f,1.15f,1.05f);
+ color=water*(V(1)-minc(trans,V(1)))*(1-.54f*shadowVolume)+scatter*trans;
+ color+=sky*(.19f+.23f*ss(.02f,.36f,distance))*(1-.746f*shadowVolume)+sparkle;
+ color+=V(.002f,.021f,.029f)*(.29f+.66f*natural);
+ V tint=close?V(1.11f,1.06f,.93f):V(.91f,.97f,1.06f);
   if(plates::pass==plates::Through)return color*tint;
   color=mix(color*tint,reflection,fraction*(.84f+.33f*blue));
  }
@@ -319,11 +327,11 @@ inline V transmittedPond(V p,V d,V n,V reflection,float blend,float light,float 
   float ribbon=ss(.67f,.88f,nn(p.x*1.67f+.087f*cfg.clock,p.z*4.31f));
   color+=V(.071f,.147f,.137f)*(.067f+.67f*ribbon)*jade*wind*sat(.3f+n.z*12.f-n.x*9.3f);
  }
- float glint=(.19f+.81f*nn(p*128.f+V(cfg.clock*.13f,0,0)));
+ float glint=(.19f+.81f*(masks?masks[0]:nn(p*128.f+V(cfg.clock*.13f,0,0))));
  // Raindrop rings pick up separate arcs of the bright sky. Preserve
  // interruptions from the wind field and the current surface slope.
- float arc=ss(.178f,.83f,nn(26.f*p.x+5.9f*p.z+.246f*cfg.clock,21.7f*p.z-.153f*cfg.clock));
- float flutter=ss(.41f,.87f,nn(94.7f*p.x-.178f*cfg.clock,107.3f*p.z+.35f*cfg.clock));
+ float arc=masks?masks[1]:ss(.178f,.83f,nn(26.f*p.x+5.9f*p.z+.246f*cfg.clock,21.7f*p.z-.153f*cfg.clock));
+ float flutter=masks?masks[2]:ss(.41f,.87f,nn(94.7f*p.x-.178f*cfg.clock,107.3f*p.z+.35f*cfg.clock));
  float grazingLight=ss(.017f,.164f,max(0.f,n.z*.74f+n.x*.66f));
  glint*=.413f+.634f*arc+.226f*flutter+.59f*grazingLight;
  float ridge=ss(.009f,.154f,light);
